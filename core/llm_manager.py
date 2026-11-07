@@ -127,10 +127,19 @@ class ProviderCallError(RuntimeError):
                         int(sum(float(value) * {"h": 3600, "m": 60, "s": 1}[unit] for value, unit in duration_parts)),
                     )
         self.quota_limited = status == 429 or "resource_exhausted" in text or "quota" in text
-        self.quota_exhausted = status == 429 and (
-            any(marker in text for marker in ("daily", "per day", "day", "monthly", "per month", "month"))
-            and any(marker in text for marker in ("limit", "quota", "request"))
+        # Per-minute limits (e.g. Groq TPM, "try again in 17s") are short cooldowns, never daily exhaustion.
+        short_window = bool(
+            re.search(r"\b(?:per minute|per second|tpm|rpm)\b|perminute|try again in \d+(?:\.\d+)?s\b", text)
         )
+        self.quota_exhausted = (
+            status == 429
+            and not short_window
+            and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth", text))
+        )
+        if self.retry_after is None and status == 429:
+            hint = re.search(r"try again in (\d+(?:\.\d+)?)s\b", text)
+            if hint:
+                self.retry_after = max(1, int(float(hint.group(1)) + 0.5))
         self.retryable = (
             self.quota_limited
             or status in (408, 425, 500, 502, 503, 504)

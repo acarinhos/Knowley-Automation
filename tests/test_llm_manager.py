@@ -145,6 +145,30 @@ class TestMultiLLMManager(unittest.TestCase):
         self.assertEqual(res["_provider"], "cohere")
         self.assertEqual(res["question"], "Cleaned Question")
 
+class ProviderCallErrorQuotaClassTest(unittest.TestCase):
+    @staticmethod
+    def _err(msg):
+        exc = Exception(msg)
+        exc.status_code = 429
+        return ProviderCallError("Groq", exc)
+
+    def test_groq_tpm_is_short_cooldown_not_exhausted(self):
+        err = self._err(
+            "Rate limit reached for model llama on tokens per minute (TPM): Limit 8000, Used 5629, "
+            "Requested 4746. Please try again in 17.81s. Upgrade to Dev Tier today at https://console.groq.com"
+        )
+        self.assertFalse(err.quota_exhausted)
+        self.assertEqual(err.retry_after, 18)
+
+    def test_daily_limits_still_exhausted(self):
+        for msg in (
+            "Rate limit reached on tokens per day (TPD): Limit 100000, Used 99999. Please try again in 14m22s",
+            "Quota exceeded for metric requests per day, limit: 20",
+            "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+            "You exceeded your monthly request limit",
+        ):
+            self.assertTrue(self._err(msg).quota_exhausted, msg)
+
 
 if __name__ == "__main__":
     unittest.main()
