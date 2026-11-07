@@ -146,8 +146,8 @@ def _llm_batch_size(explicit: Optional[int] = None) -> int:
 
 
 def _translation_max_tokens(languages: int, items: int = 1) -> int:
-    """Output-token budget for one translation call (env TRANSLATION_TOKENS_PER_LANGUAGE, default 450)."""
-    return min(16000, max(4096, languages * items * _env_int("TRANSLATION_TOKENS_PER_LANGUAGE", 450)))
+    """Output-token budget for one translation call (env TRANSLATION_TOKENS_PER_LANGUAGE, default 700)."""
+    return min(16000, max(4096, languages * items * _env_int("TRANSLATION_TOKENS_PER_LANGUAGE", 700)))
 
 
 def _llm_workers() -> int:
