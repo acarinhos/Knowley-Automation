@@ -142,7 +142,7 @@ def _env_int(name: str, default: int) -> int:
 
 def _llm_batch_size(explicit: Optional[int] = None) -> int:
     """Languages per LLM translation call (env TRANSLATION_LLM_BATCH_SIZE, default 8)."""
-    return max(1, int(explicit)) if explicit else _env_int("TRANSLATION_LLM_BATCH_SIZE", 8)
+    return max(1, int(explicit)) if explicit else _env_int("TRANSLATION_LLM_BATCH_SIZE", 7)
 
 
 def _translation_max_tokens(languages: int, items: int = 1) -> int:
@@ -151,8 +151,8 @@ def _translation_max_tokens(languages: int, items: int = 1) -> int:
 
 
 def _llm_workers() -> int:
-    """Concurrent LLM translation batches (env TRANSLATION_LLM_WORKERS, default 3, capped at 6)."""
-    return min(6, _env_int("TRANSLATION_LLM_WORKERS", 3))
+    """Concurrent LLM translation batches (env TRANSLATION_LLM_WORKERS, default 5, capped at 6)."""
+    return min(6, _env_int("TRANSLATION_LLM_WORKERS", 5))
 
 
 def translation_use_azure() -> bool:
@@ -1036,6 +1036,11 @@ def translate_localized_content(
 
         llm_manager = get_llm_manager()
     fallback_providers: list[str] = []
+    # Groups finished by an earlier attempt of this same call survive a failed sibling batch.
+    done_before = azure_cache.get("llm_done", {}) if azure_cache is not None else {}
+    result.update(done_before.get("result", {}))
+    fallback_providers.extend(done_before.get("providers", []))
+    azure_failed_targets = [lang for lang in azure_failed_targets if lang not in done_before.get("result", {})]
     batch_size = _llm_batch_size(llm_batch_size)
     batches = [
         azure_failed_targets[start : start + batch_size]
@@ -1103,12 +1108,19 @@ def translate_localized_content(
     else:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="translate") as pool:
             futures = [pool.submit(_run_translation_group, batch) for batch in batches]
-            try:
-                outcomes = [future.result() for future in futures]
-            except BaseException:
-                for future in futures:
-                    future.cancel()
-                raise
+            outcomes, first_error = [], None
+            for future in futures:  # collect every batch so a failed sibling does not discard finished ones
+                try:
+                    outcomes.append(future.result())
+                except BaseException as exc:
+                    first_error = first_error or exc
+        if first_error is not None:
+            if azure_cache is not None:
+                kept = azure_cache.setdefault("llm_done", {"result": {}, "providers": []})
+                for group_result, group_providers, pending in outcomes:
+                    kept["result"].update({k: v for k, v in group_result.items() if k not in pending})
+                    kept["providers"].extend(n for n in group_providers if n not in kept["providers"])
+            raise first_error
     # Merge in batch order so the result does not depend on thread timing.
     all_pending = list(dict.fromkeys(lang for _r, _p, pending in outcomes for lang in pending))
     if all_pending:

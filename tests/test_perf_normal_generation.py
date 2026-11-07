@@ -35,7 +35,7 @@ class TranslationBatchingTests(unittest.TestCase):
                 SOURCE, "en", LANGS, llm_manager=Mock(), prefer_azure=False
             )
 
-    def test_default_batch_size_8_and_deterministic_order(self):
+    def test_default_batch_size_7_and_deterministic_order(self):
         seen = []
 
         def fake(source, sl, langs, manager):
@@ -45,9 +45,9 @@ class TranslationBatchingTests(unittest.TestCase):
             return {lang: {"question": lang} for lang in langs}, f"P{langs[0]}", []
 
         result, provider = self.run_translate(fake)
-        self.assertEqual(sorted(len(b) for b in seen), [1, 8, 8, 8])
+        self.assertEqual(sorted(len(b) for b in seen), [4, 7, 7, 7])
         self.assertEqual(list(result), ["en"] + LANGS[1:])
-        self.assertEqual(provider, "Pl00+Pl08+Pl16+Pl24")
+        self.assertEqual(provider, "Pl00+Pl07+Pl14+Pl21")
 
     def test_batches_run_concurrently_and_workers_env(self):
         active = {"now": 0, "max": 0}
@@ -63,7 +63,7 @@ class TranslationBatchingTests(unittest.TestCase):
             return {lang: {"question": lang} for lang in langs}, "P", []
 
         self.run_translate(fake)
-        self.assertEqual(active["max"], 3)
+        self.assertEqual(active["max"], 4)  # 4 batches, 5 default workers
         active["max"] = 0
         self.run_translate(fake, {"TRANSLATION_LLM_WORKERS": "1"})
         self.assertEqual(active["max"], 1)
@@ -265,7 +265,7 @@ class TranslationIncompleteTests(unittest.TestCase):
     def test_default_batch_size_and_max_tokens(self):
         from core.translation_service import _llm_batch_size, _translation_max_tokens
 
-        self.assertEqual(_llm_batch_size(), 8)
+        self.assertEqual(_llm_batch_size(), 7)
         self.assertGreaterEqual(_translation_max_tokens(8), 4096)
         self.assertGreater(_translation_max_tokens(30), _translation_max_tokens(8))
         with patch.dict(os.environ, {"TRANSLATION_TOKENS_PER_LANGUAGE": "1000"}):

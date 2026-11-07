@@ -67,7 +67,9 @@ class AzureSwitchTests(unittest.TestCase):
             self.assertEqual(ts._llm_batch_size(), 5)
         with patch.dict(os.environ):
             os.environ.pop("TRANSLATION_LLM_WORKERS", None)
-            self.assertEqual(ts._llm_workers(), 3)
+            self.assertEqual(ts._llm_workers(), 5)
+            os.environ.pop("TRANSLATION_LLM_BATCH_SIZE", None)
+            self.assertEqual(ts._llm_batch_size(), 7)
 
     def test_settings_persist_and_survive_save_selection(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):

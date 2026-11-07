@@ -300,13 +300,15 @@ class _GeminiQuotaGuard:
             self._save()
             return "", max(1, min(waits) if waits else 60)
 
-    def fail(self, model: str, error: Exception) -> int:
+    def fail(self, model: str, error: Exception, timeout_cooldown: Optional[int] = None) -> int:
         text = str(error).lower()
         status = getattr(error, "status_code", None)
         if status is None:
             status = getattr(getattr(error, "response", None), "status_code", None)
         retry_match = re.search(r"(?:retry(?:-|_|\s+after|\s+in)?|retrydelay)\D{0,24}(\d+(?:\.\d+)?)", text)
-        if retry_match:
+        if timeout_cooldown is not None and _is_timeout_error(error):
+            delay = timeout_cooldown  # bounded translation call timed out: short transient cooldown
+        elif retry_match:
             delay = max(2, min(86_400, int(float(retry_match.group(1))) + 1))
         elif status == 429 or "429" in text or "resource_exhausted" in text or "quota" in text:
             if any(marker in text for marker in ("perday", "per_day", "requests_per_day", "per day", "daily limit")):
@@ -732,6 +734,7 @@ class MultiLLMManager:
         system_prompt: str,
         user_prompt: str,
         response_schema: Optional[Dict[str, Any]] = None,
+        request_timeout: Optional[float] = None,
     ) -> str:
         last_error: Optional[Exception] = None
         attempted: set[str] = set()
@@ -778,6 +781,8 @@ class MultiLLMManager:
                 }
                 if response_schema:
                     config["response_schema"] = response_schema
+                if request_timeout:  # translation (fast) calls only; generation keeps the client-wide GEMINI_TIMEOUT_MS
+                    config["http_options"] = types.HttpOptions(timeout=int(request_timeout * 1000))
                 response = self.gemini_client.models.generate_content(
                     model=model_name,
                     contents=user_prompt,
@@ -799,7 +804,10 @@ class MultiLLMManager:
                 if status is None:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
                 if self.gemini_quota_guard:
-                    delay = self.gemini_quota_guard.fail(model_name, exc)
+                    delay = self.gemini_quota_guard.fail(
+                        model_name, exc,
+                        timeout_cooldown=int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0)) if request_timeout else None,
+                    )
                     quota_waits.append(delay)
                     text = str(exc).lower()
                     is_quota_error = (
@@ -1010,7 +1018,8 @@ class MultiLLMManager:
                 elif provider == "claude":
                     raw = self._call_claude(system_prompt, user_prompt, **token_kwargs)
                 else:
-                    raw = self._call_gemini(system_prompt, user_prompt, response_schema)
+                    extra = {"request_timeout": _float_env("TRANSLATION_GEMINI_TIMEOUT_SECONDS", 15.0)} if fast else {}
+                    raw = self._call_gemini(system_prompt, user_prompt, response_schema, **extra)
                 clean = raw.strip()
                 if clean.startswith("```"):
                     clean = clean.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
@@ -1050,6 +1059,8 @@ class MultiLLMManager:
                         cooldown = 1
                     else:
                         cooldown = int(retry_after) if retry_after is not None else self._cooldown_for_error(exc)
+                        if fast and provider == "gemini" and _is_timeout_error(exc):
+                            cooldown = int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0))
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
                     self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)

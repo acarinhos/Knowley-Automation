@@ -29,7 +29,7 @@ class TruncatingLLM:
 
 def run(env):
     llm = TruncatingLLM()
-    with patch.dict(os.environ, env):
+    with patch.dict(os.environ, {"TRANSLATION_LLM_BATCH_SIZE": "8", **env}):  # budget test, independent of the default batch size
         result, _ = translate_localized_content(FULL, "en", LANGS, llm_manager=llm, prefer_azure=False)
     return llm.calls, len(result)
 
