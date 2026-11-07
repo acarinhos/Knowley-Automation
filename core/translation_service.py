@@ -23,6 +23,8 @@ from dotenv import load_dotenv
 ROOT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT_DIR / ".env")
 
+from core import stage_timing
+
 logger = logging.getLogger("QuestionTranslation")
 
 
@@ -553,6 +555,7 @@ def _generate_translation_response(
     last_keys: list[str] = []
 
     for _attempt in range(attempts):
+        stage_timing.count("translate_llm_calls")
         data = llm_manager.generate_trivia(
             "You are a precise trivia localization engine. Return valid JSON only.",
             prompt,

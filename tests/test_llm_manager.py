@@ -4,6 +4,7 @@ MultiLLMManager Çoklu Sağlayıcı ve Fallback Birim Testleri
 """
 
 import os
+import time
 import unittest
 from unittest.mock import Mock, patch
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager, ProviderCallError
@@ -195,6 +196,59 @@ class FastTranslationFallbackTest(unittest.TestCase):
         m.generate_trivia("s", "u")
         called = m._call_nvidia if m._call_nvidia.called else m._call_cohere
         self.assertNotIn("request_timeout", called.call_args.kwargs)
+
+class ShortWindow429Test(unittest.TestCase):
+    TPM = ("Rate limit reached on tokens per minute (TPM): Limit 8000, Used 5629, Requested 4746. "
+           "Please try again in 1.5s")
+
+    def _manager(self, providers):
+        with patch.dict("os.environ", {"NVIDIA_API_KEY": "x"}):
+            m = MultiLLMManager()
+        m.providers = list(providers)
+        return m
+
+    @staticmethod
+    def _exc(msg):
+        e = Exception(msg)
+        e.status_code = 429
+        return ProviderCallError("Groq", e)
+
+    def test_cohere_monthly_trial_message_is_exhausted(self):
+        self.assertTrue(self._exc("trial key limited to 1000 API calls / month").quota_exhausted)
+        self.assertTrue(self._exc("limit of 100 requests/day reached").quota_exhausted)
+
+    def test_repeated_short_429_never_disables(self):
+        m = self._manager(["groq"])
+        for _ in range(4):
+            m._provider_cooldown_until.clear()
+            m._call_groq = Mock(side_effect=self._exc(self.TPM))
+            with self.assertRaises(AllProvidersCoolingDown):
+                m.generate_trivia("s", "u")
+        self.assertNotIn("groq", m._provider_disabled_reason)
+
+    def test_groq_disabled_plus_gemini_cooldown_is_retryable(self):
+        m = self._manager(["groq", "gemini"])
+        m._provider_disabled_reason["groq"] = "repeated HTTP 429; paused for the rest of this run"
+        m._provider_cooldown_until["gemini"] = time.time() + 30
+        m._provider_cooldown_retryable["gemini"] = False
+        with self.assertRaises(AllProvidersCoolingDown) as ctx:
+            m.generate_trivia("s", "u")
+        self.assertTrue(ctx.exception.retryable)
+        self.assertLessEqual(ctx.exception.retry_after, 30)
+
+    def test_all_disabled_is_not_retryable(self):
+        m = self._manager(["groq"])
+        m._provider_disabled_reason["groq"] = "authentication failed (HTTP 401)"
+        with self.assertRaises(AllProvidersCoolingDown) as ctx:
+            m.generate_trivia("s", "u")
+        self.assertFalse(ctx.exception.retryable)
+
+    def test_fast_mode_still_tries_slow_provider_when_others_disabled(self):
+        m = self._manager(["nvidia", "cohere", "groq"])
+        m._provider_disabled_reason.update({"cohere": "x", "groq": "y"})
+        m._record_health("nvidia", 30.0, "timeout")
+        m._call_nvidia = Mock(return_value='{"a": 1}')
+        self.assertEqual(m.generate_trivia("s", "u", fast=True)["_provider"], "nvidia")
 
 
 if __name__ == "__main__":

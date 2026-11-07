@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import logging
 import functools
 import os
@@ -134,12 +135,16 @@ class ProviderCallError(RuntimeError):
         self.quota_exhausted = (
             status == 429
             and not short_window
-            and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth", text))
+            and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth|(?:/|\bper\b)\s*(?:day|month)\b", text))
         )
         if self.retry_after is None and status == 429:
             hint = re.search(r"try again in (\d+(?:\.\d+)?)s\b", text)
             if hint:
                 self.retry_after = max(1, int(float(hint.group(1)) + 0.5))
+        # A per-minute style 429 (or any 429 with a short retry hint) only needs a short cooldown.
+        self.short_window = status == 429 and not self.quota_exhausted and (
+            short_window or (self.retry_after is not None and self.retry_after <= 120)
+        )
         self.retryable = (
             self.quota_limited
             or status in (408, 425, 500, 502, 503, 504)
@@ -966,8 +971,10 @@ class MultiLLMManager:
                     if any(o == "timeout" and now_m - t <= self.HEALTH_WINDOW_SECONDS
                            for t, _l, o in self._provider_health.get(p, ()))
                 }
-            if slow and len(slow) < len(ordered_providers):
-                ordered_providers = [p for p in ordered_providers if p not in slow]
+            if slow:  # demote, never drop: a slow provider is still better than none
+                ordered_providers = [p for p in ordered_providers if p not in slow] + [
+                    p for p in ordered_providers if p in slow
+                ]
         for provider in ordered_providers:
             with self._lock:
                 disabled_reason = self._provider_disabled_reason.get(provider)
@@ -1031,6 +1038,8 @@ class MultiLLMManager:
                         cooldown = 1
                     else:
                         cooldown = int(retry_after) if retry_after is not None else self._cooldown_for_error(exc)
+                        if getattr(exc, "short_window", False):
+                            cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
                     self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)
                 status = getattr(exc, "status_code", None)
                 if status is None:
@@ -1058,7 +1067,7 @@ class MultiLLMManager:
                         self._provider_disabled_reason[provider] = (
                             "provider daily or monthly free quota exhausted (HTTP 429)"
                         )
-                elif status == 429 and not in_prior_cooldown:
+                elif status == 429 and not in_prior_cooldown and not getattr(exc, "short_window", False):
                     with self._lock:
                         count = self._provider_429_count.get(provider, 0) + 1
                         self._provider_429_count[provider] = count
@@ -1119,7 +1128,8 @@ class MultiLLMManager:
             min(remaining) if remaining else 30,
             "Tüm LLM sağlayıcıları hata verdi. " + " | ".join(errors),
             quota_limited=all_providers_quota_blocked,
-            retryable=any(
+            # Any provider that is merely cooling will recover: pause and resume, do not abort.
+            retryable=bool(recovering_providers) or any(
                 self._provider_cooldown_retryable.get(provider, False)
                 for provider in recovering_providers
             ),

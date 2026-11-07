@@ -21,5 +21,11 @@ def stage(name: str):
             timings[name] = timings.get(name, 0.0) + time.perf_counter() - start
 
 
+def count(name: str, n: int = 1) -> None:
+    timings = getattr(_local, "timings", None)
+    if timings is not None:
+        timings[name] = timings.get(name, 0) + n
+
+
 def snapshot() -> dict:
     return {k: round(v, 2) for k, v in getattr(_local, "timings", {}).items()}
