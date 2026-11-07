@@ -22,6 +22,7 @@ from core.generator import (
 from database.db_manager import init_firebase, generate_question_hash, get_storage_bucket
 from firebase_admin import firestore
 from core.llm_manager import MultiLLMManager
+from core import stage_timing
 from core.llm_manager import AllProvidersCoolingDown
 from core.sheet_algorithm import SheetAlgorithmRepository, get_sheet_algorithm_repository
 from core.translation_service import COUNTRY_LANGUAGE_CODES, SUPPORTED_LANGUAGE_CODES, TranslationIncompleteError
@@ -625,6 +626,8 @@ def run_generation(
                 if stop_event.is_set():
                     break
                 starting_assignment_pending = False
+                stage_timing.reset()
+                item_started = time.perf_counter()
                 try:
                     q_data = generate_question_with_fallback(
                         primary_category=primary_cat,
@@ -661,7 +664,7 @@ def run_generation(
                     with lock:
                         outage_since[0] = None  # providers answered: outage over (success or duplicate)
                     if visual_question:
-                        with resolve_lock:  # one resolver, one resolve() at a time
+                        with stage_timing.stage("image"), resolve_lock:  # one resolver, one resolve() at a time
                             if resolved_image_service is None:
                                 resolved_image_service = WikimediaQuestionImageResolver(
                                     bucket=get_storage_bucket() if options.write_to_firestore else None
@@ -707,7 +710,8 @@ def run_generation(
                                     starting_difficulty_assigner.assign(q_data)
                                     starting_assignment_pending = True
 
-                                saved = save_worker_question(db, q_data) if options.write_to_firestore else True
+                                with stage_timing.stage("save"):
+                                    saved = save_worker_question(db, q_data) if options.write_to_firestore else True
                                 if saved:
                                     reserved_difficulty = None
                                     reserved_local_difficulty = None
@@ -720,6 +724,8 @@ def run_generation(
                                     produced_count += 1
                                     success_this_item = True
                                     preview = q_data.translations.get("tr") or next(iter(q_data.translations.values()))
+                                    timings = {**stage_timing.snapshot(), "total": round(time.perf_counter() - item_started, 2)}
+                                    logging.info("Soru #%s süreleri (sn): %s", item_index, timings)
                                     _emit(
                                         on_event,
                                         "saved" if options.write_to_firestore else "generated",
@@ -734,6 +740,7 @@ def run_generation(
                                         visual_question=visual_question,
                                         question_image_url=getattr(q_data, "question_image_url", None),
                                         starting_difficulty=getattr(q_data, "starting_difficulty", None),
+                                        timings=timings,
                                     )
                                 else:
                                     if reserved_difficulty is not None:
