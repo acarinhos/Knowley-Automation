@@ -131,17 +131,17 @@ class ProviderCallError(RuntimeError):
         self.quota_limited = status == 429 or "resource_exhausted" in text or "quota" in text
         # Per-minute limits (e.g. Groq TPM, "try again in 17s") are short cooldowns, never daily exhaustion.
         short_window = bool(
-            re.search(r"\b(?:per minute|per second|tpm|rpm)\b|perminute|try again in \d+(?:\.\d+)?s\b", text)
+            re.search(r"\b(?:tpm|rpm)\b|perminute|(?:/|\bper\b)\s*(?:minute|second)\b|try again in \d+(?:\.\d+)?s\b", text)
         )
+        # Genuine daily/monthly markers win over the short-window veto.
         self.quota_exhausted = (
             status == 429
-            and not short_window
             and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth|(?:/|\bper\b)\s*(?:day|month)\b", text))
         )
         if self.retry_after is None and status == 429:
-            hint = re.search(r"try again in (\d+(?:\.\d+)?)s\b", text)
-            if hint:
-                self.retry_after = max(1, int(float(hint.group(1)) + 0.5))
+            hint = re.search(r"try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?!\w)", text)
+            if hint and (hint.group(1) or hint.group(2)):
+                self.retry_after = max(1, int(int(hint.group(1) or 0) * 60 + float(hint.group(2) or 0) + 0.5))
         # A per-minute style 429 (or any 429 with a short retry hint) only needs a short cooldown.
         self.short_window = status == 429 and not self.quota_exhausted and (
             short_window or (self.retry_after is not None and self.retry_after <= 120)
@@ -1141,10 +1141,7 @@ class MultiLLMManager:
             "Tüm LLM sağlayıcıları hata verdi. " + " | ".join(errors),
             quota_limited=all_providers_quota_blocked,
             # Any provider that is merely cooling will recover: pause and resume, do not abort.
-            retryable=bool(recovering_providers) or any(
-                self._provider_cooldown_retryable.get(provider, False)
-                for provider in recovering_providers
-            ),
+            retryable=bool(recovering_providers),
             provider_errors=provider_errors,
         )
 

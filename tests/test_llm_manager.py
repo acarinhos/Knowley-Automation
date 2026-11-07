@@ -278,6 +278,30 @@ class GeminiLocalGuardWaitTest(unittest.TestCase):
         sleep.assert_not_called()
         self.assertEqual(ctx.exception.retry_after, 25)
 
+class ShortWindowReviewFollowupTest(unittest.TestCase):
+    @staticmethod
+    def _exc(msg):
+        e = Exception(msg)
+        e.status_code = 429
+        return ProviderCallError("X", e)
+
+    def test_cohere_per_minute_body_is_short_not_exhausted(self):
+        err = self._exc("trial key limited to 20 API calls / minute")
+        self.assertFalse(err.quota_exhausted)
+        self.assertTrue(err.short_window)
+
+    def test_daily_marker_beats_short_retry_hint(self):
+        self.assertTrue(self._exc("Limit reached for requests per day (RPD). Please try again in 30s").quota_exhausted)
+
+    def test_groq_tpm_with_today_still_not_exhausted(self):
+        err = self._exc("tokens per minute (TPM): Limit 8000. Please try again in 17.81s. Upgrade to Dev Tier today")
+        self.assertFalse(err.quota_exhausted)
+
+    def test_minute_second_hint_parsed(self):
+        err = self._exc("Rate limit on tokens per minute. Please try again in 1m5.2s.")
+        self.assertEqual(err.retry_after, 65)
+        self.assertTrue(err.short_window)
+
 
 if __name__ == "__main__":
     unittest.main()

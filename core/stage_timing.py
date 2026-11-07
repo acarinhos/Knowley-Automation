@@ -22,9 +22,8 @@ def stage(name: str):
 
 
 def count(name: str, n: int = 1) -> None:
-    timings = getattr(_local, "timings", None)
-    if timings is not None:
-        timings[name] = timings.get(name, 0) + n
+    timings = _local.__dict__.setdefault("timings", {})
+    timings[name] = timings.get(name, 0) + n
 
 
 def snapshot() -> dict:
