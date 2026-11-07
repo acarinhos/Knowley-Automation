@@ -364,6 +364,24 @@ def _float_env(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
+def _caused_by_timeout(error: Optional[BaseException]) -> bool:
+    """Timeout by real exception type/cause chain (or an explicit flag), never by wrapper message text."""
+    for _ in range(6):
+        if error is None:
+            return False
+        if getattr(error, "timed_out", False):
+            return True
+        if not isinstance(error, (AllProvidersCoolingDown, ProviderCallError)) and _is_timeout_error(error):
+            return True
+        error = getattr(error, "original_error", None) or error.__cause__
+    return False
+
+
+def _translation_gemini_timeout() -> float:
+    """Env TRANSLATION_GEMINI_TIMEOUT_SECONDS (default 15), floored at 10s: Gemini rejects shorter deadlines."""
+    return max(10.0, _float_env("TRANSLATION_GEMINI_TIMEOUT_SECONDS", 15.0))
+
+
 def _is_timeout_error(error: Exception) -> bool:
     """True for client/server deadline errors; the remaining models of that provider are skipped."""
     text = str(error).casefold()
@@ -840,13 +858,15 @@ class MultiLLMManager:
             local_quota_block or api_errors_are_quota or api_errors_are_retryable
         ):
             wait_seconds = min(quota_waits)
-            raise AllProvidersCoolingDown(
+            cooling = AllProvidersCoolingDown(
                 wait_seconds,
                 f"Gemini free-tier model quotas/cooldowns are active; next check in {wait_seconds}s. "
                 f"Last API error: {last_error}",
                 quota_limited=local_quota_block or api_errors_are_quota,
                 retryable=local_quota_block or api_errors_are_retryable,
             )
+            cooling.timed_out = last_error is not None and _is_timeout_error(last_error)
+            raise cooling
         if last_error:
             raise ProviderCallError("Gemini", last_error) from last_error
         raise RuntimeError("Gemini modellerinin hiçbirine erişilemedi.")
@@ -1018,7 +1038,7 @@ class MultiLLMManager:
                 elif provider == "claude":
                     raw = self._call_claude(system_prompt, user_prompt, **token_kwargs)
                 else:
-                    extra = {"request_timeout": _float_env("TRANSLATION_GEMINI_TIMEOUT_SECONDS", 15.0)} if fast else {}
+                    extra = {"request_timeout": _translation_gemini_timeout()} if fast else {}
                     raw = self._call_gemini(system_prompt, user_prompt, response_schema, **extra)
                 clean = raw.strip()
                 if clean.startswith("```"):
@@ -1059,7 +1079,7 @@ class MultiLLMManager:
                         cooldown = 1
                     else:
                         cooldown = int(retry_after) if retry_after is not None else self._cooldown_for_error(exc)
-                        if fast and provider == "gemini" and _is_timeout_error(exc):
+                        if fast and provider == "gemini" and _caused_by_timeout(exc):
                             cooldown = int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0))
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window

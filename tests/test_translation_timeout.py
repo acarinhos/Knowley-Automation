@@ -38,9 +38,9 @@ class GeminiTimeoutParamTest(unittest.TestCase):
     def test_env_override(self):
         m = _manager(["gemini"])
         m._call_gemini = Mock(return_value='{"a": 1}')
-        with patch.dict(os.environ, {"TRANSLATION_GEMINI_TIMEOUT_SECONDS": "9"}):
+        with patch.dict(os.environ, {"TRANSLATION_GEMINI_TIMEOUT_SECONDS": "12"}):
             m.generate_trivia("s", "u", fast=True)
-        self.assertEqual(m._call_gemini.call_args.kwargs["request_timeout"], 9.0)
+        self.assertEqual(m._call_gemini.call_args.kwargs["request_timeout"], 12.0)
 
     def _gemini(self, timeout_side_effect=None):
         m = _manager(["gemini"])
@@ -109,6 +109,91 @@ class PartialResultTest(unittest.TestCase):
             result, _ = ts.translate_localized_content(self.SRC, "en", self.LANGS, llm_manager=Mock(), prefer_azure=False, azure_cache=cache)
         self.assertEqual(set(result), set(self.LANGS))
         self.assertEqual(calls, [[f"l{i:02d}" for i in range(7, 14)]])
+
+
+class ReviewFixesTest(unittest.TestCase):
+    SRC = PartialResultTest.SRC
+    LANGS = PartialResultTest.LANGS
+
+    def _run(self, fake, cache, env, src=None):
+        with patch.dict(os.environ, env), patch.object(ts, "_llm_translate_with_cooldown", side_effect=fake):
+            return ts.translate_localized_content(src or self.SRC, "en", self.LANGS, llm_manager=Mock(), prefer_azure=False, azure_cache=cache)
+
+    def test_llm_done_not_reused_for_different_source(self):
+        def failing(source, sl, langs, manager):
+            if "l07" in langs:
+                raise AllProvidersCoolingDown(5, "c")
+            return {l: {"question": l} for l in langs}, "P", []
+
+        cache, seen = {}, []
+        env = {"TRANSLATION_LLM_BATCH_SIZE": "7", "TRANSLATION_LLM_WORKERS": "2"}
+        with self.assertRaises(AllProvidersCoolingDown):
+            self._run(failing, cache, env)
+        self.assertTrue(cache["llm_done"]["result"])
+
+        def ok(source, sl, langs, manager):
+            seen.extend(langs)
+            return {l: {"question": l} for l in langs}, "P", []
+
+        other = {**self.SRC, "question": "Another question"}
+        self._run(ok, cache, env, src=other)
+        self.assertEqual(len(seen), 14)  # nothing reused from the other question
+
+    def test_sequential_branch_keeps_finished_groups(self):
+        def fake(source, sl, langs, manager):
+            if "l07" in langs:
+                raise AllProvidersCoolingDown(5, "c")
+            return {l: {"question": l} for l in langs}, "P", []
+
+        cache = {}
+        with self.assertRaises(AllProvidersCoolingDown):
+            self._run(fake, cache, {"TRANSLATION_LLM_BATCH_SIZE": "7", "TRANSLATION_LLM_WORKERS": "1"})
+        self.assertEqual(set(cache["llm_done"]["result"]), {f"l{i:02d}" for i in range(7)})
+
+    def test_incomplete_path_keeps_finished_groups(self):
+        def fake(source, sl, langs, manager):
+            miss = [l for l in langs if l == "l09"]
+            return {l: {"question": l} for l in langs if l not in miss}, "P", miss
+
+        cache = {}
+        with self.assertRaises(ts.TranslationIncompleteError):
+            self._run(fake, cache, {"TRANSLATION_LLM_BATCH_SIZE": "7", "TRANSLATION_LLM_WORKERS": "2"})
+        self.assertNotIn("l09", cache["llm_done"]["result"])
+        self.assertIn("l00", cache["llm_done"]["result"])
+
+    def test_multi_failure_raises_shortest_retry_after(self):
+        def fake(source, sl, langs, manager):
+            if "l00" in langs:
+                raise AllProvidersCoolingDown(30, "slow")
+            raise AllProvidersCoolingDown(4, "soon")
+
+        for workers in ("2", "1"):
+            with self.assertRaises(AllProvidersCoolingDown) as ctx:
+                self._run(fake, {}, {"TRANSLATION_LLM_BATCH_SIZE": "7", "TRANSLATION_LLM_WORKERS": workers})
+            self.assertEqual(ctx.exception.retry_after, 4)
+
+    def test_keyboard_interrupt_propagates(self):
+        def fake(source, sl, langs, manager):
+            raise KeyboardInterrupt()
+
+        for workers in ("2", "1"):
+            with self.assertRaises(KeyboardInterrupt):
+                self._run(fake, {}, {"TRANSLATION_LLM_BATCH_SIZE": "7", "TRANSLATION_LLM_WORKERS": workers})
+
+    def test_gemini_timeout_floor_10s(self):
+        m = _manager(["gemini"])
+        m._call_gemini = Mock(return_value='{"a": 1}')
+        with patch.dict(os.environ, {"TRANSLATION_GEMINI_TIMEOUT_SECONDS": "2"}):
+            m.generate_trivia("s", "u", fast=True)
+        self.assertEqual(m._call_gemini.call_args.kwargs["request_timeout"], 10.0)
+
+    def test_short_cooldown_not_triggered_by_message_text_only(self):
+        # A non-timeout failure whose wrapper message merely mentions "timeout" keeps the normal cooldown.
+        m = _manager(["gemini"])
+        m._call_gemini = Mock(side_effect=AllProvidersCoolingDown(40, "Last API error: mentions timeout in text"))
+        with self.assertRaises(AllProvidersCoolingDown):
+            m.generate_trivia("s", "u", fast=True)
+        self.assertGreater(m._provider_cooldown_until["gemini"] - time.time(), 20)
 
 
 if __name__ == "__main__":
