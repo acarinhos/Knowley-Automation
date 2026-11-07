@@ -560,6 +560,7 @@ def _generate_translation_response(
             max_output_tokens=_translation_max_tokens(
                 len(target_languages), len(item_ids) if item_ids else 1
             ),
+            fast=True,
         )
         if isinstance(data, Mapping):
             provider = str(data.get("_provider") or "LLM").upper()

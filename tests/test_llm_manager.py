@@ -169,6 +169,33 @@ class ProviderCallErrorQuotaClassTest(unittest.TestCase):
         ):
             self.assertTrue(self._err(msg).quota_exhausted, msg)
 
+class FastTranslationFallbackTest(unittest.TestCase):
+    def _manager(self):
+        with patch.dict("os.environ", {"NVIDIA_API_KEY": "x", "COHERE_API_KEY": "y"}):
+            os.environ.pop("LLM_ALLOWED_PROVIDERS", None)
+            m = MultiLLMManager()
+        m.providers = ["nvidia", "cohere"]
+        return m
+
+    def test_fast_skips_recent_timeout_provider_and_caps_timeout(self):
+        m = self._manager()
+        m._record_health("nvidia", 30.0, "timeout")
+        m._call_nvidia = Mock(return_value="{}")
+        m._call_cohere = Mock(return_value='{"a": 1}')
+        res = m.generate_trivia("s", "u", max_output_tokens=100, fast=True)
+        self.assertEqual(res["_provider"], "cohere")
+        m._call_nvidia.assert_not_called()
+        self.assertEqual(m._call_cohere.call_args.kwargs["request_timeout"], 20.0)
+
+    def test_non_fast_keeps_slow_provider_and_no_timeout_cap(self):
+        m = self._manager()
+        m._record_health("nvidia", 30.0, "timeout")
+        m._call_nvidia = Mock(return_value='{"a": 1}')
+        m._call_cohere = Mock(return_value='{"a": 1}')
+        m.generate_trivia("s", "u")
+        called = m._call_nvidia if m._call_nvidia.called else m._call_cohere
+        self.assertNotIn("request_timeout", called.call_args.kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()

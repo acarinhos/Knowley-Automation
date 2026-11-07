@@ -673,7 +673,10 @@ class MultiLLMManager:
             raise ProviderCallError("Groq", last_error) from last_error
         raise RuntimeError("Groq modellerinin hiçbirine erişilemedi.")
 
-    def _call_cohere(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
+    def _call_cohere(
+        self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None,
+        request_timeout: Optional[float] = None,
+    ) -> str:
         last_error: Optional[Exception] = None
         for model_name in self.cohere_models:
             try:
@@ -686,6 +689,8 @@ class MultiLLMManager:
                     response_format={"type": "json_object"},
                     max_tokens=max_output_tokens or 4096,
                     temperature=0.7,
+                    # Fast mode: one bounded attempt instead of SDK retries x default timeout.
+                    **({"request_options": {"timeout_in_seconds": request_timeout, "max_retries": 0}} if request_timeout else {}),
                 )
                 usage = getattr(response, "usage", None)
                 tokens = getattr(usage, "tokens", None) if usage else None
@@ -838,7 +843,10 @@ class MultiLLMManager:
             raise ProviderCallError("Claude", last_error) from last_error
         raise RuntimeError("Claude modellerinin hiçbirine erişilemedi.")
 
-    def _call_nvidia(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
+    def _call_nvidia(
+        self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None,
+        request_timeout: Optional[float] = None,
+    ) -> str:
         last_error: Optional[Exception] = None
         for model_name in self.nvidia_models:
             try:
@@ -861,7 +869,7 @@ class MultiLLMManager:
                     # Large structured question prompts often take longer than
                     # 12s on the shared inference endpoint; allow an actual
                     # response before this provider is marked failed.
-                    timeout=_float_env("NVIDIA_TIMEOUT_SECONDS", 30.0),
+                    timeout=min(_float_env("NVIDIA_TIMEOUT_SECONDS", 30.0), request_timeout or 1e9),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -940,13 +948,26 @@ class MultiLLMManager:
         *,
         response_schema: Optional[Dict[str, Any]] = None,
         max_output_tokens: Optional[int] = None,
+        fast: bool = False,
     ) -> Dict[str, Any]:
+        """``fast``: latency-sensitive side calls (translation) skip providers that timed out
+        recently and cap NVIDIA/Cohere per-call timeouts; generation never sets it."""
         errors: List[str] = []
         provider_errors: Dict[str, str] = {}
         # Only forwarded when set (translation calls), so generation is unchanged.
         token_kwargs = {"max_output_tokens": max_output_tokens} if max_output_tokens else {}
         # Health-ordered provider selection (replaces blind rotation).
         ordered_providers = self._health_ordered_providers()
+        if fast:
+            now_m = time.monotonic()
+            with self._lock:
+                slow = {
+                    p for p in ordered_providers
+                    if any(o == "timeout" and now_m - t <= self.HEALTH_WINDOW_SECONDS
+                           for t, _l, o in self._provider_health.get(p, ()))
+                }
+            if slow and len(slow) < len(ordered_providers):
+                ordered_providers = [p for p in ordered_providers if p not in slow]
         for provider in ordered_providers:
             with self._lock:
                 disabled_reason = self._provider_disabled_reason.get(provider)
@@ -963,10 +984,10 @@ class MultiLLMManager:
             try:
                 if provider == "groq":
                     raw = self._call_groq(system_prompt, user_prompt, **token_kwargs)
-                elif provider == "cohere":
-                    raw = self._call_cohere(system_prompt, user_prompt, **token_kwargs)
-                elif provider == "nvidia":
-                    raw = self._call_nvidia(system_prompt, user_prompt, **token_kwargs)
+                elif provider in ("cohere", "nvidia"):
+                    call = self._call_cohere if provider == "cohere" else self._call_nvidia
+                    extra = {"request_timeout": _float_env("FAST_CALL_TIMEOUT_SECONDS", 20.0)} if fast else {}
+                    raw = call(system_prompt, user_prompt, **token_kwargs, **extra)
                 elif provider == "claude":
                     raw = self._call_claude(system_prompt, user_prompt, **token_kwargs)
                 else:
