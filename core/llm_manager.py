@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import cohere
+from core.stage_timing import stage
 import requests
 from dotenv import load_dotenv
 from google import genai
@@ -744,6 +745,17 @@ class MultiLLMManager:
                 # This is intentionally conservative for multilingual prompts.
                 prompt_tokens = max(1, len(system_prompt) + len(user_prompt))
                 model_name, wait_seconds = self.gemini_quota_guard.reserve(prompt_tokens)
+                # The local guard is the only blocker (no API error yet) and the wait is short:
+                # sleep the exact remainder here instead of bouncing through fallback/worker pause.
+                local_waits = 0
+                while (
+                    not model_name and last_error is None and local_waits < 3
+                    and wait_seconds <= _float_env("GEMINI_LOCAL_WAIT_MAX_SECONDS", 10.0)
+                ):
+                    local_waits += 1
+                    with stage("provider_wait"):
+                        time.sleep(wait_seconds)
+                    model_name, wait_seconds = self.gemini_quota_guard.reserve(prompt_tokens)
                 if not model_name:
                     quota_waits.append(wait_seconds)
                     local_quota_block = True

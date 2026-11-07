@@ -250,6 +250,34 @@ class ShortWindow429Test(unittest.TestCase):
         m._call_nvidia = Mock(return_value='{"a": 1}')
         self.assertEqual(m.generate_trivia("s", "u", fast=True)["_provider"], "nvidia")
 
+class GeminiLocalGuardWaitTest(unittest.TestCase):
+    def _manager(self, reserves):
+        with patch.dict("os.environ", {"NVIDIA_API_KEY": "x"}):
+            m = MultiLLMManager()
+        m.gemini_models = ["gm"]
+        m.gemini_quota_guard = Mock()
+        m.gemini_quota_guard.reserve.side_effect = reserves
+        m.gemini_client = Mock()
+        m.gemini_client.models.generate_content.return_value = Mock(text="{}", usage_metadata=None)
+        return m
+
+    def test_short_local_wait_sleeps_then_proceeds(self):
+        from core import stage_timing
+        m = self._manager([("", 3), ("gm", 0)])
+        stage_timing.reset()
+        with patch("core.llm_manager.time.sleep") as sleep:
+            self.assertEqual(m._call_gemini("s", "u"), "{}")
+        sleep.assert_called_once_with(3)
+        self.assertIn("provider_wait", stage_timing.snapshot())
+
+    def test_long_local_wait_still_raises(self):
+        m = self._manager([("", 25)])
+        with patch("core.llm_manager.time.sleep") as sleep:
+            with self.assertRaises(AllProvidersCoolingDown) as ctx:
+                m._call_gemini("s", "u")
+        sleep.assert_not_called()
+        self.assertEqual(ctx.exception.retry_after, 25)
+
 
 if __name__ == "__main__":
     unittest.main()
