@@ -28,6 +28,7 @@ try:
 except Exception:
     SERVER_TIMESTAMP = None
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
+from core.stage_timing import stage
 from core.translation_service import (
     COUNTRY_LANGUAGE_CODES,
     LANGUAGE_CODE_TO_NAME,
@@ -1152,7 +1153,8 @@ def generate_question_with_fallback(
 
     for attempt in range(1, max_retries + 1):
         try:
-            data = active_llm_manager.generate_trivia(SYSTEM_PROMPT, prompt)
+            with stage("llm_generate"):
+                data = active_llm_manager.generate_trivia(SYSTEM_PROMPT, prompt)
             provider_name = str(data.get("_provider", "GEMINI")).upper()
             data = normalize_generated_payload(
                 data,
@@ -1181,13 +1183,14 @@ def generate_question_with_fallback(
             azure_cache: Dict[str, Any] = {}  # reused so retries never re-run Azure
             for translation_attempt in range(1, translation_attempts + 1):
                 try:
-                    translated_content, translation_provider = translate_localized_content(
-                        source_content,
-                        source_language,
-                        requested_languages,
-                        llm_manager=active_llm_manager,
-                        azure_cache=azure_cache,
-                    )
+                    with stage("translate"):
+                        translated_content, translation_provider = translate_localized_content(
+                            source_content,
+                            source_language,
+                            requested_languages,
+                            llm_manager=active_llm_manager,
+                            azure_cache=azure_cache,
+                        )
                     break
                 except (AllProvidersCoolingDown, TranslationIncompleteError):
                     raise
@@ -1317,7 +1320,8 @@ def generate_question_with_fallback(
     if balance_options and question_type != TRUE_FALSE:  # true_false keeps A=Doğru, B=Yanlış
         from core.option_balancer import get_option_balancer
         b = balancer or get_option_balancer()
-        q = b.balance_question(q)
+        with stage("option_balance"):
+            q = b.balance_question(q)
     
     from core.timer_calculator import calculate_durations_from_obj
     durations = calculate_durations_from_obj(q)

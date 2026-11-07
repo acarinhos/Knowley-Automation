@@ -23,6 +23,8 @@ from dotenv import load_dotenv
 ROOT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT_DIR / ".env")
 
+from core import stage_timing
+
 logger = logging.getLogger("QuestionTranslation")
 
 
@@ -144,8 +146,8 @@ def _llm_batch_size(explicit: Optional[int] = None) -> int:
 
 
 def _translation_max_tokens(languages: int, items: int = 1) -> int:
-    """Output-token budget for one translation call (env TRANSLATION_TOKENS_PER_LANGUAGE, default 450)."""
-    return min(16000, max(4096, languages * items * _env_int("TRANSLATION_TOKENS_PER_LANGUAGE", 450)))
+    """Output-token budget for one translation call (env TRANSLATION_TOKENS_PER_LANGUAGE, default 700)."""
+    return min(16000, max(4096, languages * items * _env_int("TRANSLATION_TOKENS_PER_LANGUAGE", 700)))
 
 
 def _llm_workers() -> int:
@@ -553,6 +555,7 @@ def _generate_translation_response(
     last_keys: list[str] = []
 
     for _attempt in range(attempts):
+        stage_timing.count("translate_llm_calls")
         data = llm_manager.generate_trivia(
             "You are a precise trivia localization engine. Return valid JSON only.",
             prompt,
@@ -560,6 +563,7 @@ def _generate_translation_response(
             max_output_tokens=_translation_max_tokens(
                 len(target_languages), len(item_ids) if item_ids else 1
             ),
+            fast=True,
         )
         if isinstance(data, Mapping):
             provider = str(data.get("_provider") or "LLM").upper()

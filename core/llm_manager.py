@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import random
 import logging
 import functools
 import os
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import cohere
+from core.stage_timing import stage
 import requests
 from dotenv import load_dotenv
 from google import genai
@@ -127,9 +129,22 @@ class ProviderCallError(RuntimeError):
                         int(sum(float(value) * {"h": 3600, "m": 60, "s": 1}[unit] for value, unit in duration_parts)),
                     )
         self.quota_limited = status == 429 or "resource_exhausted" in text or "quota" in text
-        self.quota_exhausted = status == 429 and (
-            any(marker in text for marker in ("daily", "per day", "day", "monthly", "per month", "month"))
-            and any(marker in text for marker in ("limit", "quota", "request"))
+        # Per-minute limits (e.g. Groq TPM, "try again in 17s") are short cooldowns, never daily exhaustion.
+        short_window = bool(
+            re.search(r"\b(?:tpm|rpm)\b|perminute|(?:/|\bper\b)\s*(?:minute|second)\b|try again in \d+(?:\.\d+)?s\b", text)
+        )
+        # Genuine daily/monthly markers win over the short-window veto.
+        self.quota_exhausted = (
+            status == 429
+            and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth|(?:/|\bper\b)\s*(?:day|month)\b", text))
+        )
+        if self.retry_after is None and status == 429:
+            hint = re.search(r"try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?(?!\w)", text)
+            if hint and (hint.group(1) or hint.group(2)):
+                self.retry_after = max(1, int(int(hint.group(1) or 0) * 60 + float(hint.group(2) or 0) + 0.5))
+        # A per-minute style 429 (or any 429 with a short retry hint) only needs a short cooldown.
+        self.short_window = status == 429 and not self.quota_exhausted and (
+            short_window or (self.retry_after is not None and self.retry_after <= 120)
         )
         self.retryable = (
             self.quota_limited
@@ -664,7 +679,10 @@ class MultiLLMManager:
             raise ProviderCallError("Groq", last_error) from last_error
         raise RuntimeError("Groq modellerinin hiçbirine erişilemedi.")
 
-    def _call_cohere(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
+    def _call_cohere(
+        self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None,
+        request_timeout: Optional[float] = None,
+    ) -> str:
         last_error: Optional[Exception] = None
         for model_name in self.cohere_models:
             try:
@@ -677,6 +695,8 @@ class MultiLLMManager:
                     response_format={"type": "json_object"},
                     max_tokens=max_output_tokens or 4096,
                     temperature=0.7,
+                    # Fast mode: one bounded attempt instead of SDK retries x default timeout.
+                    **({"request_options": {"timeout_in_seconds": request_timeout, "max_retries": 0}} if request_timeout else {}),
                 )
                 usage = getattr(response, "usage", None)
                 tokens = getattr(usage, "tokens", None) if usage else None
@@ -725,6 +745,17 @@ class MultiLLMManager:
                 # This is intentionally conservative for multilingual prompts.
                 prompt_tokens = max(1, len(system_prompt) + len(user_prompt))
                 model_name, wait_seconds = self.gemini_quota_guard.reserve(prompt_tokens)
+                # The local guard is the only blocker (no API error yet) and the wait is short:
+                # sleep the exact remainder here instead of bouncing through fallback/worker pause.
+                local_waits = 0
+                while (
+                    not model_name and last_error is None and local_waits < 3
+                    and wait_seconds <= _float_env("GEMINI_LOCAL_WAIT_MAX_SECONDS", 10.0)
+                ):
+                    local_waits += 1
+                    with stage("provider_wait"):
+                        time.sleep(wait_seconds)
+                    model_name, wait_seconds = self.gemini_quota_guard.reserve(prompt_tokens)
                 if not model_name:
                     quota_waits.append(wait_seconds)
                     local_quota_block = True
@@ -829,7 +860,10 @@ class MultiLLMManager:
             raise ProviderCallError("Claude", last_error) from last_error
         raise RuntimeError("Claude modellerinin hiçbirine erişilemedi.")
 
-    def _call_nvidia(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
+    def _call_nvidia(
+        self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None,
+        request_timeout: Optional[float] = None,
+    ) -> str:
         last_error: Optional[Exception] = None
         for model_name in self.nvidia_models:
             try:
@@ -852,7 +886,7 @@ class MultiLLMManager:
                     # Large structured question prompts often take longer than
                     # 12s on the shared inference endpoint; allow an actual
                     # response before this provider is marked failed.
-                    timeout=_float_env("NVIDIA_TIMEOUT_SECONDS", 30.0),
+                    timeout=min(_float_env("NVIDIA_TIMEOUT_SECONDS", 30.0), request_timeout or 1e9),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -931,13 +965,28 @@ class MultiLLMManager:
         *,
         response_schema: Optional[Dict[str, Any]] = None,
         max_output_tokens: Optional[int] = None,
+        fast: bool = False,
     ) -> Dict[str, Any]:
+        """``fast``: latency-sensitive side calls (translation) skip providers that timed out
+        recently and cap NVIDIA/Cohere per-call timeouts; generation never sets it."""
         errors: List[str] = []
         provider_errors: Dict[str, str] = {}
         # Only forwarded when set (translation calls), so generation is unchanged.
         token_kwargs = {"max_output_tokens": max_output_tokens} if max_output_tokens else {}
         # Health-ordered provider selection (replaces blind rotation).
         ordered_providers = self._health_ordered_providers()
+        if fast:
+            now_m = time.monotonic()
+            with self._lock:
+                slow = {
+                    p for p in ordered_providers
+                    if any(o == "timeout" and now_m - t <= self.HEALTH_WINDOW_SECONDS
+                           for t, _l, o in self._provider_health.get(p, ()))
+                }
+            if slow:  # demote, never drop: a slow provider is still better than none
+                ordered_providers = [p for p in ordered_providers if p not in slow] + [
+                    p for p in ordered_providers if p in slow
+                ]
         for provider in ordered_providers:
             with self._lock:
                 disabled_reason = self._provider_disabled_reason.get(provider)
@@ -954,10 +1003,10 @@ class MultiLLMManager:
             try:
                 if provider == "groq":
                     raw = self._call_groq(system_prompt, user_prompt, **token_kwargs)
-                elif provider == "cohere":
-                    raw = self._call_cohere(system_prompt, user_prompt, **token_kwargs)
-                elif provider == "nvidia":
-                    raw = self._call_nvidia(system_prompt, user_prompt, **token_kwargs)
+                elif provider in ("cohere", "nvidia"):
+                    call = self._call_cohere if provider == "cohere" else self._call_nvidia
+                    extra = {"request_timeout": _float_env("FAST_CALL_TIMEOUT_SECONDS", 20.0)} if fast else {}
+                    raw = call(system_prompt, user_prompt, **token_kwargs, **extra)
                 elif provider == "claude":
                     raw = self._call_claude(system_prompt, user_prompt, **token_kwargs)
                 else:
@@ -1001,6 +1050,8 @@ class MultiLLMManager:
                         cooldown = 1
                     else:
                         cooldown = int(retry_after) if retry_after is not None else self._cooldown_for_error(exc)
+                        if getattr(exc, "short_window", False):
+                            cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
                     self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)
                 status = getattr(exc, "status_code", None)
                 if status is None:
@@ -1028,7 +1079,7 @@ class MultiLLMManager:
                         self._provider_disabled_reason[provider] = (
                             "provider daily or monthly free quota exhausted (HTTP 429)"
                         )
-                elif status == 429 and not in_prior_cooldown:
+                elif status == 429 and not in_prior_cooldown and not getattr(exc, "short_window", False):
                     with self._lock:
                         count = self._provider_429_count.get(provider, 0) + 1
                         self._provider_429_count[provider] = count
@@ -1089,10 +1140,8 @@ class MultiLLMManager:
             min(remaining) if remaining else 30,
             "Tüm LLM sağlayıcıları hata verdi. " + " | ".join(errors),
             quota_limited=all_providers_quota_blocked,
-            retryable=any(
-                self._provider_cooldown_retryable.get(provider, False)
-                for provider in recovering_providers
-            ),
+            # Any provider that is merely cooling will recover: pause and resume, do not abort.
+            retryable=bool(recovering_providers),
             provider_errors=provider_errors,
         )
 

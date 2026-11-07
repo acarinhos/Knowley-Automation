@@ -213,6 +213,10 @@ class RunGenerationCompletionTests(unittest.TestCase):
         )
         saved = [event for event in events if event["event"] == "generated"]
         self.assertEqual(sum(bool(event["visual_question"]) for event in saved), 3)
+        for event in saved:
+            self.assertIn("total", event["timings"])
+            self.assertIn("save", event["timings"])
+        self.assertTrue(all("image" in e["timings"] for e in saved if e["visual_question"]))
 
 
 class VisualQuestionScheduleTests(unittest.TestCase):
