@@ -621,13 +621,13 @@ def run_generation(
         algorithm_context += avoid_line(topic_tracker, primary_cat, target_sub)
         try:
             attempt = 0
+            stage_timing.reset()  # once per item: pauses and retries accumulate so total ~ wall time
+            item_started = time.perf_counter()
             while attempt < options.max_retries:
                 attempt += 1
                 if stop_event.is_set():
                     break
                 starting_assignment_pending = False
-                stage_timing.reset()
-                item_started = time.perf_counter()
                 try:
                     q_data = generate_question_with_fallback(
                         primary_category=primary_cat,
@@ -804,7 +804,8 @@ def run_generation(
                                 wait_sec,
                             )
                             attempt -= 1  # provider downtime is not an item failure: do not burn its retries
-                            stop_event.wait(wait_sec + (random.uniform(0, 3) if concurrency > 1 else 0))  # jitter staggers parallel workers; wait returns early on stop
+                            with stage_timing.stage("provider_wait"):
+                                stop_event.wait(wait_sec + (random.uniform(0, 3) if concurrency > 1 else 0))  # jitter staggers parallel workers; wait returns early on stop
                             continue
                         if err.quota_limited and not retryable:
                             raise RuntimeError(
@@ -834,7 +835,8 @@ def run_generation(
                         message=err_str[:500],
                     )
                     if attempt < options.max_retries:
-                        stop_event.wait(wait_sec)
+                        with stage_timing.stage("provider_wait"):
+                            stop_event.wait(wait_sec)
                     else:
                         with lock:
                             failed_count += 1
