@@ -756,7 +756,7 @@ class MultiLLMManager:
                     ],
                     response_format={"type": "json_object"},
                     # command-r/r7b reject max_tokens > 4096 with HTTP 400 (7-language translation asks for ~4900).
-                    max_tokens=min(max_output_tokens or 4096, 8192 if model_name.startswith("command-a") else 4096),
+                    max_tokens=min(max_output_tokens or 4096, 8192 if model_name.lower().startswith("command-a") else 4096),
                     temperature=0.7,
                     # Fast mode: one bounded attempt instead of SDK retries x default timeout.
                     **({"request_options": {"timeout_in_seconds": request_timeout, "max_retries": 0}} if request_timeout else {}),
@@ -769,6 +769,9 @@ class MultiLLMManager:
                     getattr(tokens, "input_tokens", 0) if tokens else 0,
                     getattr(tokens, "output_tokens", 0) if tokens else 0,
                 )
+                if str(getattr(response, "finish_reason", "")).upper() == "MAX_TOKENS":
+                    # Truncated JSON is a failure for this model; the loop moves on (command-a allows 8192).
+                    raise ValueError(f"{model_name} output truncated at max_tokens")
                 return response.message.content[0].text
             except Exception as exc:
                 last_error = exc

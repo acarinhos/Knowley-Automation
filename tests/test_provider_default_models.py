@@ -36,6 +36,36 @@ class ProviderDefaultModelsTest(unittest.TestCase):
         m._call_cohere("s", "u", max_output_tokens=4900)
         self.assertEqual(m.cohere_client.chat.call_args.kwargs["max_tokens"], 4900)
 
+    def test_cohere_truncated_output_moves_to_next_model(self):
+        m = _manager(COHERE_MODELS="command-r7b-12-2024,command-a-03-2025")
+        m._record_success = MagicMock()
+        truncated = MagicMock(finish_reason="MAX_TOKENS")
+        ok = MagicMock(finish_reason="COMPLETE")
+        ok.message.content = [MagicMock(text='{"a": 1}')]
+        m.cohere_client = MagicMock()
+        m.cohere_client.chat.side_effect = [truncated, ok]
+        self.assertEqual(m._call_cohere("s", "u"), '{"a": 1}')
+        self.assertEqual(m.cohere_client.chat.call_count, 2)
+        m.cohere_client.chat.side_effect = [truncated, truncated]  # all truncated: fails, no loop
+        with self.assertRaises(Exception):
+            m._call_cohere("s", "u")
+        self.assertEqual(m.cohere_client.chat.call_count, 4)
+
+
+class StaleSavedModelsTest(unittest.TestCase):
+    def test_stale_provider_list_resets_only_that_provider(self):
+        import json, tempfile
+        from pathlib import Path
+        from core import llm_settings as ls
+        groq = ls.available_models("groq")[:1]
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "s.json"
+            f.write_text(json.dumps({"providers": ["groq", "nvidia"],
+                                     "models": {"groq": groq, "nvidia": ["openai/gpt-oss-20b"]}}), encoding="utf-8")
+            loaded = ls.load_models(f)
+        self.assertEqual(loaded["groq"], groq)
+        self.assertEqual(loaded["nvidia"], ls.available_models("nvidia"))
+
 
 if __name__ == "__main__":
     unittest.main()
