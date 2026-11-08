@@ -522,10 +522,12 @@ class MultiLLMManager:
         "openai/gpt-oss-20b",
         "qwen/qwen3.8-27b",
     ]  # qwen3.6-27b removed: Groq answers 404 model_not_found
-    COHERE_MODELS = ["command-a-03-2025", "command-r-08-2024", "command-r7b-12-2024"]
-    # 20B modeli NVIDIA katalog/probe çağrısında yaygın ve hızlı erişilebilir;
-    # büyük model yalnızca fallback olarak denenir.
-    NVIDIA_MODELS = ["openai/gpt-oss-20b"]  # gpt-oss-120b removed: NVIDIA answers 410 Gone
+    # Live bench (production-size prompts): r7b 11s gen / 15s translation, r-08 ~35s, command-a times out (>90s).
+    COHERE_MODELS = ["command-r7b-12-2024", "command-r-08-2024", "command-a-03-2025"]
+    # Live bench (production-size prompts): bolt-e4b ~11s gen / ~15s translation (occasional invalid JSON);
+    # minimax-m3.1-flash valid but 28-47s. gpt-oss-20b times out even on tiny pings; riva-translate is a
+    # translation-only model (400 on generation, echoes the prompt on translation). gpt-oss-120b: 410 Gone.
+    NVIDIA_MODELS = ["nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"]
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
     CLAUDE_MODELS = ["sonnet", "haiku", "opus"]
     _claude_slots = threading.Semaphore(3)  # at most 3 concurrent CLI processes
@@ -753,7 +755,8 @@ class MultiLLMManager:
                         {"role": "user", "content": f"{user_prompt}\n\nNOT: Yalnızca ham JSON nesnesi döndür."},
                     ],
                     response_format={"type": "json_object"},
-                    max_tokens=max_output_tokens or 4096,
+                    # command-r/r7b reject max_tokens > 4096 with HTTP 400 (7-language translation asks for ~4900).
+                    max_tokens=min(max_output_tokens or 4096, 8192 if model_name.startswith("command-a") else 4096),
                     temperature=0.7,
                     # Fast mode: one bounded attempt instead of SDK retries x default timeout.
                     **({"request_options": {"timeout_in_seconds": request_timeout, "max_retries": 0}} if request_timeout else {}),
