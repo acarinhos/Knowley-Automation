@@ -97,13 +97,16 @@ class AllProvidersCoolingDown(RuntimeError):
 
 
 _BILLING_MARKERS = (
-    "prepayment credits", "credits are depleted", "credits have been depleted", "payment required",
-    "insufficient credits", "insufficient_credits", "credit balance", "out of credits", "billing hard limit",
+    "prepayment credits are depleted", "credits are depleted", "insufficient credits", "insufficient_credits",
+    "payment required", "credit balance is too low",
 )
 
 
 def _is_billing_error(error: Optional[BaseException]) -> bool:
-    """HTTP 402 or an explicit credits/billing message: permanent for this run, unlike a 429 quota window."""
+    """Billing failure = HTTP 402, or an explicit depleted-credit phrase on a 402/403/status-less error.
+
+    Never from a billing URL or word in a 413/429/400/503 body (Groq's "Upgrade to Dev Tier ... /settings/billing").
+    """
     for _ in range(6):
         if error is None:
             return False
@@ -115,10 +118,11 @@ def _is_billing_error(error: Optional[BaseException]) -> bool:
         if status is None:
             status = getattr(getattr(error, "response", None), "status_code", None)
         text = str(error).casefold()
-        if status == 402 or re.match(r"\s*402\b", text) or any(marker in text for marker in _BILLING_MARKERS):
+        if status == 402:
             return True
-        # Bare "billing" also appears in ordinary free-tier 429 texts; only trust it on a non-429, non-quota error.
-        if "billing" in text and status != 429 and not re.search(r"\b429\b|quota|rate limit", text):
+        if status is None and re.match(r"\s*(?:error code:\s*|http\s*)?402\b", text):
+            return True
+        if status in (None, 402, 403) and any(marker in text for marker in _BILLING_MARKERS):
             return True
         error = getattr(error, "original_error", None) or error.__cause__
     return False
@@ -1189,28 +1193,32 @@ class MultiLLMManager:
                     "bu süreçte devre dışı bırakıldı" if disabled else "sıradaki etkin sağlayıcı deneniyor",
                 )
         now = time.time()
+        with self._lock:  # snapshot: concurrent workers mutate these dicts
+            disabled_snapshot = dict(self._provider_disabled_reason)
+            cooldown_snapshot = dict(self._provider_cooldown_until)
+            quota_snapshot = dict(self._provider_cooldown_quota)
         recovering_providers = [
             provider
             for provider in self.providers
-            if provider not in self._provider_disabled_reason
-            and float(self._provider_cooldown_until.get(provider, 0.0)) > now
+            if provider not in disabled_snapshot
+            and float(cooldown_snapshot.get(provider, 0.0)) > now
         ]
         remaining = [
-            max(1, int(self._provider_cooldown_until[provider] - now))
+            max(1, int(cooldown_snapshot[provider] - now))
             for provider in recovering_providers
         ]
         all_providers_quota_blocked = bool(self.providers) and all(
             (
-                provider in self._provider_disabled_reason
+                provider in disabled_snapshot
                 and (
-                    "quota" in self._provider_disabled_reason[provider].casefold()
-                    or "429" in self._provider_disabled_reason[provider]
+                    "quota" in disabled_snapshot[provider].casefold()
+                    or "429" in disabled_snapshot[provider]
                 )
             )
             or (
-                provider not in self._provider_disabled_reason
-                and float(self._provider_cooldown_until.get(provider, 0.0)) > now
-                and bool(self._provider_cooldown_quota.get(provider, False))
+                provider not in disabled_snapshot
+                and float(cooldown_snapshot.get(provider, 0.0)) > now
+                and bool(quota_snapshot.get(provider, False))
             )
             for provider in self.providers
         )

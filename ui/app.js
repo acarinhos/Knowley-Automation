@@ -20,15 +20,16 @@ function renderProviders(providers) {
   $('provider-cards').innerHTML = Object.entries(providers).map(([name, item]) => {
     const live = item.live;
     const ready = item.configured && (!live || live.reachable);
-    const stateLabel = !item.configured ? 'PASİF' : !live ? 'KONTROL' : ready ? 'HAZIR' : 'ERİŞİLEMİYOR';
+    const disabledReason = item.disabled_reason || '';
+    const stateLabel = !item.configured ? 'PASİF' : disabledReason ? (/kredi/.test(disabledReason) ? 'KREDİ BİTTİ' : 'DEVRE DIŞI') : !live ? 'KONTROL' : ready ? 'HAZIR' : 'ERİŞİLEMİYOR';
     const remaining = item.remaining_questions;
     const used = item.session_usage?.requests || 0;
     const models = live?.available_models?.length ? live.available_models : item.models;
     const suffix = item.remaining_is_exact ? 'kesin kalan' : 'tahmini kalan';
     return `<div class="provider-card">
-      <div class="provider-top"><div class="provider-name"><span class="provider-orb">${escapeHtml(name[0].toUpperCase())}</span>${escapeHtml(name)}</div><span class="provider-state ${ready ? '' : 'off'}">${stateLabel}</span></div>
+      <div class="provider-top"><div class="provider-name"><span class="provider-orb">${escapeHtml(name[0].toUpperCase())}</span>${escapeHtml(name)}</div><span class="provider-state ${ready && !disabledReason ? '' : 'off'}">${stateLabel}</span></div>
       <div class="provider-metrics"><div><strong>${formatNumber(remaining)}</strong><span>${suffix}</span></div><div><strong>${used}</strong><span>bu oturumdaki çağrı</span></div></div>
-      <div class="provider-model">${escapeHtml(models?.[0] || 'Model bulunamadı')}</div>
+      <div class="provider-model">${escapeHtml(models?.[0] || 'Model bulunamadı')}</div>${disabledReason ? `<div class="provider-model" title="${escapeHtml(disabledReason)}">${escapeHtml(disabledReason)}</div>` : ''}
     </div>`;
   }).join('');
 }
