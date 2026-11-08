@@ -96,6 +96,39 @@ class AllProvidersCoolingDown(RuntimeError):
         )
 
 
+_BILLING_MARKERS = (
+    "prepayment credits", "credits are depleted", "credits have been depleted", "payment required",
+    "insufficient credits", "insufficient_credits", "credit balance", "out of credits", "billing hard limit",
+)
+
+
+def _is_billing_error(error: Optional[BaseException]) -> bool:
+    """HTTP 402 or an explicit credits/billing message: permanent for this run, unlike a 429 quota window."""
+    for _ in range(6):
+        if error is None:
+            return False
+        if getattr(error, "billing_failure", None) is not None:
+            return bool(error.billing_failure)
+        status = getattr(error, "status_code", None)
+        if status is None:
+            status = getattr(error, "code", None)
+        if status is None:
+            status = getattr(getattr(error, "response", None), "status_code", None)
+        text = str(error).casefold()
+        if status == 402 or re.match(r"\s*402\b", text) or any(marker in text for marker in _BILLING_MARKERS):
+            return True
+        # Bare "billing" also appears in ordinary free-tier 429 texts; only trust it on a non-429, non-quota error.
+        if "billing" in text and status != 429 and not re.search(r"\b429\b|quota|rate limit", text):
+            return True
+        error = getattr(error, "original_error", None) or error.__cause__
+    return False
+
+
+def billing_disabled_reason(provider: str) -> str:
+    where = "AI Studio'dan" if provider == "gemini" else "sağlayıcı panelinden"
+    return f"fatura/kredi tükendi (HTTP 402) — {where} kredi yükleyin"
+
+
 class ProviderCallError(RuntimeError):
     """Sanitized provider failure that retains retry and HTTP status metadata."""
 
@@ -107,7 +140,7 @@ class ProviderCallError(RuntimeError):
         if status is None:
             status = getattr(self.response, "status_code", None)
         if status is None:
-            match = re.search(r"\b(401|403|408|413|425|429|500|502|503|504)\b", str(original))
+            match = re.search(r"\b(401|402|403|408|413|425|429|500|502|503|504)\b", str(original))
             status = int(match.group(1)) if match else None
         self.status_code = status
         text = str(original).casefold()
@@ -128,14 +161,17 @@ class ProviderCallError(RuntimeError):
                         1,
                         int(sum(float(value) * {"h": 3600, "m": 60, "s": 1}[unit] for value, unit in duration_parts)),
                     )
-        self.quota_limited = status == 429 or "resource_exhausted" in text or "quota" in text
+        self.billing_failure = _is_billing_error(original)
+        if self.billing_failure:
+            status = self.status_code = 402
+        self.quota_limited = not self.billing_failure and (status == 429 or "resource_exhausted" in text or "quota" in text)
         # Per-minute limits (e.g. Groq TPM, "try again in 17s") are short cooldowns, never daily exhaustion.
         short_window = bool(
             re.search(r"\b(?:tpm|rpm)\b|perminute|(?:/|\bper\b)\s*(?:minute|second)\b|try again in \d+(?:\.\d+)?s\b", text)
         )
         # Genuine daily/monthly markers win over the short-window veto.
         self.quota_exhausted = (
-            status == 429
+            status == 429 and not self.billing_failure
             and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth|(?:/|\bper\b)\s*(?:day|month)\b", text))
         )
         if self.retry_after is None and status == 429:
@@ -146,7 +182,7 @@ class ProviderCallError(RuntimeError):
         self.short_window = status == 429 and not self.quota_exhausted and (
             short_window or (self.retry_after is not None and self.retry_after <= 120)
         )
-        self.retryable = (
+        self.retryable = not self.billing_failure and (
             self.quota_limited
             or status in (408, 425, 500, 502, 503, 504)
             or isinstance(original, requests.Timeout)
@@ -818,6 +854,8 @@ class MultiLLMManager:
                 return response.text or "{}"
             except Exception as exc:
                 last_error = exc
+                if _is_billing_error(exc):  # credits depleted: no local cooldown, no other-model retry
+                    raise ProviderCallError("Gemini", exc) from exc
                 status = getattr(exc, "status_code", None)
                 if status is None:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -1068,6 +1106,7 @@ class MultiLLMManager:
                     else "429" if getattr(exc, "status_code", None) == 429 or "429" in str(exc)
                     else "error",
                 )
+                billing = _is_billing_error(exc)
                 with self._lock:
                     # A 429 that lands while an earlier 429's cooldown is still
                     # active (concurrent workers) must not count as a second one.
@@ -1083,7 +1122,10 @@ class MultiLLMManager:
                             cooldown = int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0))
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
-                    self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)
+                    if billing:
+                        self._provider_cooldown_until.pop(provider, None)  # disabled, never a cooldown/retry loop
+                    else:
+                        self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)
                 status = getattr(exc, "status_code", None)
                 if status is None:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -1097,11 +1139,16 @@ class MultiLLMManager:
                     if detail:
                         status_label = f"{status_label}: {detail}"
                 error_text = str(exc).casefold()
-                auth_failure = status in (401, 403) or any(
+                auth_failure = not billing and status in (401, 403) or any(
                     marker in error_text
                     for marker in ("unauthorized", "invalid api key", "invalid_api_key", "authentication failed")
                 )
-                if auth_failure:
+                if billing:
+                    reason = billing_disabled_reason(provider)
+                    with self._lock:
+                        self._provider_disabled_reason[provider] = reason
+                    status_label = f"{reason}: {self._safe_error_summary(getattr(exc, 'original_error', exc))}"
+                elif auth_failure:
                     reason = f"authentication failed (HTTP {status})" if status else "authentication failed"
                     with self._lock:
                         self._provider_disabled_reason[provider] = reason
@@ -1118,7 +1165,7 @@ class MultiLLMManager:
                             self._provider_disabled_reason[provider] = (
                                 "repeated HTTP 429; paused for the rest of this run"
                             )
-                retryable = (
+                retryable = not billing and (
                     bool(getattr(exc, "retryable", False))
                     or isinstance(exc, json.JSONDecodeError)
                     or status in (408, 425, 429, 500, 502, 503, 504)
@@ -1127,7 +1174,7 @@ class MultiLLMManager:
                     or "temporarily unavailable" in str(exc).lower()
                     or bool(re.search(r"\b(?:408|425|429|500|502|503|504)\b", str(exc)))
                 )
-                quota_limited = bool(getattr(exc, "quota_limited", False))
+                quota_limited = bool(getattr(exc, "quota_limited", False)) and not billing
                 with self._lock:
                     self._provider_cooldown_retryable[provider] = retryable
                     self._provider_cooldown_quota[provider] = quota_limited
