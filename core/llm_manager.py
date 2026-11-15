@@ -441,11 +441,21 @@ _CLAUDE_ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "C
                     "HOMEPATH", "USERNAME", "USERDOMAIN", "TEMP", "TMP", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "TERM"}
 
 
+def _valid_claude_model(name: str) -> bool:
+    ok = bool(re.match(r"^[A-Za-z0-9][\w.\-:/]*$", name))
+    if not ok:
+        logger.warning("CLAUDE_MODELS içinde geçersiz model adı yok sayıldı: %r", name)
+    return ok
+
+
 def claude_cmd() -> Optional[str]:
     """Claude Code CLI: CLAUDE_CLI_CMD, PATH, else the newest desktop-app install under APPDATA/Claude/claude-code."""
-    found_cmd = os.getenv("CLAUDE_CLI_CMD") or shutil.which("claude")
-    if found_cmd:
-        return found_cmd
+    return os.getenv("CLAUDE_CLI_CMD") or shutil.which("claude") or _discover_claude()
+
+
+@functools.lru_cache(maxsize=None)
+def _discover_claude() -> Optional[str]:
+    # Trust assumption: these dirs are user-writable and the newest mtime wins; anyone who can write there can already run code as the user.
     roots = [os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")]
     roots += glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code"))
     found = [os.path.join(d, f) for root in roots for d, _, fs in os.walk(root) for f in fs if f in ("claude.exe", "claude")]
@@ -453,21 +463,35 @@ def claude_cmd() -> Optional[str]:
 
 
 _CLAUDE_LOGIN_REASON = "Claude CLI'ye giriş yapılmamış — terminalde `claude auth login` çalıştırın"
+_CLAUDE_LOGIN_RE = re.compile(r"^\s*(?:error:\s*)?not logged in\b", re.I | re.M)
 _CLAUDE_LIMIT_RE = re.compile(
-    r"usage limit|rate limit|5-hour limit|weekly limit|limit reached|limit will reset|out of (?:extra )?usage", re.I)
+    r"^\s*(?:error:\s*)?(?:claude (?:ai )?)?(?:usage limit reached|(?:5-hour|weekly|session) limit reached"
+    r"|you'?ve hit your (?:usage|rate|5-hour|weekly) limit|rate limit (?:reached|exceeded))", re.I | re.M)
+
+
+def _classify_claude_output(text: str) -> Optional[str]:
+    """Reason for the CLI's OWN error lines (line-anchored), never for words inside a model answer."""
+    if _CLAUDE_LOGIN_RE.search(text):
+        return _CLAUDE_LOGIN_REASON
+    if _CLAUDE_LIMIT_RE.search(text):
+        reset = re.search(r"resets?(?: at)?\s+([^.\n]{1,30})", text, re.I)
+        return "Claude abonelik kullanım limiti doldu" + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
+    return None
+
+
+class ClaudeCLIError(RuntimeError):
+    def __init__(self, message: str, reason: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def claude_failure_reason(error: Optional[BaseException]) -> Optional[str]:
-    """Turkish disable reason when a CLI failure is login/usage-limit related, else None (generic failure)."""
+    """Turkish disable reason carried by a ClaudeCLIError (login/usage limit), else None (generic failure)."""
     for _ in range(4):
         if error is None:
             return None
-        text = str(error)
-        if re.search(r"not logged in|/login|auth login", text, re.I):
-            return _CLAUDE_LOGIN_REASON
-        if _CLAUDE_LIMIT_RE.search(text):
-            reset = re.search(r"resets?(?: at)?\s+([^.\n]{1,30})", text, re.I)
-            return "Claude abonelik kullanım limiti doldu" + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
+        if isinstance(error, ClaudeCLIError):
+            return error.reason
         error = getattr(error, "original_error", None) or error.__cause__
     return None
 
@@ -525,8 +549,18 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             proc.communicate()
             raise TimeoutError(f"claude CLI timed out after {timeout:.0f}s") from None
     text = (out or "").strip()
-    if proc.returncode or not text or (len(text) < 400 and claude_failure_reason(RuntimeError(text))):
-        raise RuntimeError(f"claude CLI exit {proc.returncode}: {(err or out or '').strip()[:150]}")
+    if proc.returncode:
+        reason = _classify_claude_output(f"{err or ''}\n{text}")
+    elif text and len(text) < 400:  # exit 0: only a non-JSON, CLI-style error line counts
+        try:
+            json.loads(text)
+            reason = None
+        except ValueError:
+            reason = _classify_claude_output(text)
+    else:
+        reason = None
+    if proc.returncode or not text or reason:
+        raise ClaudeCLIError(f"claude CLI exit {proc.returncode}: {(err or out or '').strip()[:150]}", reason)
     return out
 
 
@@ -566,6 +600,7 @@ class MultiLLMManager:
         self._provider_cooldown_quota: Dict[str, bool] = {}
         self._provider_429_count: Dict[str, int] = {}
         self._provider_disabled_reason: Dict[str, str] = {}
+        self._primary_timeouts = 0
         self.usage: Dict[str, Dict[str, Any]] = {}
         self.last_call: Dict[str, Any] = {}
 
@@ -579,7 +614,9 @@ class MultiLLMManager:
         self.groq_models = _csv_env("GROQ_MODELS", self.GROQ_MODELS)
         self.cohere_models = _csv_env("COHERE_MODELS", self.COHERE_MODELS)
         self.nvidia_models = _csv_env("NVIDIA_MODELS", self.NVIDIA_MODELS)
-        self.claude_models = _csv_env("CLAUDE_MODELS", self.CLAUDE_MODELS)
+        self.claude_models = [m for m in _csv_env("CLAUDE_MODELS", self.CLAUDE_MODELS) if _valid_claude_model(m)]
+        if not self.claude_models:
+            self.claude_models = list(self.CLAUDE_MODELS)
         raw_provider_allowlist = os.getenv("LLM_ALLOWED_PROVIDERS")
         allowed_providers = (
             {provider.strip().casefold() for provider in raw_provider_allowlist.split(",") if provider.strip()}
@@ -587,8 +624,13 @@ class MultiLLMManager:
             else {"gemini", "groq", "cohere", "nvidia"}
         )
         self.primary_provider = os.getenv("LLM_PRIMARY_PROVIDER", "").strip().casefold()
+        self._primary_excluded = False
         if self.primary_provider == "claude":
-            allowed_providers.add("claude")  # primary implies enabled
+            if not raw_provider_allowlist or "claude" in allowed_providers:
+                allowed_providers.add("claude")  # primary implies enabled, but never overrides an explicit exclusion
+            else:
+                self._primary_excluded = True
+                logger.warning("LLM_PRIMARY_PROVIDER=claude ama LLM_ALLOWED_PROVIDERS/seçim claude'u dışlıyor; claude kullanılmayacak.")
         if raw_provider_allowlist is None:
             logger.info(
                 "LLM_ALLOWED_PROVIDERS ayarlı değil; anahtarı bulunan sağlayıcılar yedek sırasıyla etkin."
@@ -639,7 +681,7 @@ class MultiLLMManager:
         # Claude CLI only when explicitly listed in LLM_ALLOWED_PROVIDERS (never in the default set) and logged in.
         if "claude" in allowed_providers and claude_ready():
             self.providers.append("claude")
-        if self.primary_provider and self.primary_provider not in self.providers:
+        if self.primary_provider and self.primary_provider not in self.providers and not self._primary_excluded:
             logger.warning("LLM_PRIMARY_PROVIDER=%s ama sağlayıcı hazır değil (claude için CLI kurulu ve giriş yapılmış olmalı); "
                            "diğer sağlayıcılarla devam ediliyor.", self.primary_provider)
 
@@ -953,8 +995,13 @@ class MultiLLMManager:
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         for model_name in self.claude_models:
             try:
-                with self._claude_slots:
-                    raw = run_claude_cli(system_prompt, user_prompt, model_name, timeout)
+                started = time.monotonic()
+                if not self._claude_slots.acquire(timeout=timeout):
+                    raise TimeoutError(f"claude CLI slot wait timed out after {timeout:.0f}s")
+                try:  # the slot wait counts against the same budget
+                    raw = run_claude_cli(system_prompt, user_prompt, model_name, max(1.0, timeout - (time.monotonic() - started)))
+                finally:
+                    self._claude_slots.release()
                 self._record_success("claude", model_name)
                 return raw
             except Exception as exc:
@@ -1136,6 +1183,8 @@ class MultiLLMManager:
                     self._provider_cooldown_retryable.pop(provider, None)
                     self._provider_cooldown_quota.pop(provider, None)
                     self._provider_429_count.pop(provider, None)
+                    if provider == self.primary_provider:
+                        self._primary_timeouts = 0
                 return data
             except Exception as exc:
                 self._record_error(provider, exc)
@@ -1162,6 +1211,11 @@ class MultiLLMManager:
                             cooldown = int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0))
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
+                    if provider == self.primary_provider:
+                        # Two consecutive primary timeouts: long cooldown so calls stop paying the full timeout each.
+                        self._primary_timeouts = self._primary_timeouts + 1 if _is_timeout_error(exc) else 0
+                        if self._primary_timeouts >= 2:
+                            cooldown = max(cooldown, int(_float_env("PRIMARY_TIMEOUT_COOLDOWN_SECONDS", 300.0)))
                     if billing:
                         self._provider_cooldown_until.pop(provider, None)  # disabled, never a cooldown/retry loop
                     else:
