@@ -38,6 +38,30 @@ logger = logging.getLogger("LLMManager")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+def _loads_json_loose(raw: str) -> Any:
+    """json.loads tolerant of code fences, trailing commas and junk after the first complete object
+    (observed live: Claude haiku emitting one extra closing brace)."""
+    clean = raw.strip()
+    if clean.startswith("```"):
+        clean = clean.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    try:
+        return json.loads(clean)
+    except json.JSONDecodeError as first:
+        repaired = _remove_trailing_json_commas(clean)
+        if repaired != clean:
+            try:
+                return json.loads(repaired)
+            except json.JSONDecodeError:
+                pass
+        start = repaired.find("{")
+        if start >= 0:
+            try:
+                return json.JSONDecoder().raw_decode(repaired[start:])[0]
+            except json.JSONDecodeError:
+                pass
+        raise first
+
+
 def _remove_trailing_json_commas(source: str) -> str:
     """Remove commas immediately before a JSON object/array closer.
 
@@ -463,20 +487,27 @@ def _discover_claude() -> Optional[str]:
 
 
 _CLAUDE_LOGIN_REASON = "Claude CLI'ye giriş yapılmamış — terminalde `claude auth login` çalıştırın"
-_CLAUDE_LOGIN_RE = re.compile(r"^\s*(?:error:\s*)?not logged in\b", re.I | re.M)
-_CLAUDE_LIMIT_RE = re.compile(
-    r"^\s*(?:error:\s*)?(?:claude (?:ai )?)?(?:usage limit reached|(?:5-hour|weekly|session) limit reached"
-    r"|you'?ve hit your (?:usage|rate|5-hour|weekly) limit|rate limit (?:reached|exceeded))", re.I | re.M)
+_CLAUDE_LOGIN_RE = re.compile(
+    r"^\s*(?:error:\s*)?(?:not logged in\b|invalid api key\b[^\n]*/login)[^\n]*$", re.I | re.M)
+_CLAUDE_LIMIT_RE = re.compile(  # real forms: "You've hit your 5-hour limit · resets 7:40pm", "... your limit · resets 3pm"
+    r"^\s*(?:error:\s*)?(?:claude (?:ai )?)?(?:usage limit reached|you'?ve hit your (?:[\w-]+ )?limit"
+    r"|[\w-]+ limit reached|rate limit (?:reached|exceeded))[^\n]*$", re.I | re.M)
 
 
-def _classify_claude_output(text: str) -> Optional[str]:
-    """Reason for the CLI's OWN error lines (line-anchored), never for words inside a model answer."""
+def _classify_claude_output(text: str, whole: bool = False) -> Optional[str]:
+    """Reason for the CLI's OWN error lines (line-anchored); whole=True (exit 0) requires the entire text to be one such line."""
+    if whole and ("\n" in text.strip() or len(text) > 300):
+        return None
     if _CLAUDE_LOGIN_RE.search(text):
         return _CLAUDE_LOGIN_REASON
     if _CLAUDE_LIMIT_RE.search(text):
-        reset = re.search(r"resets?(?: at)?\s+([^.\n]{1,30})", text, re.I)
+        reset = re.search(r"resets?(?: at)?\s+([^.\n(]{1,30})", text, re.I)
         return "Claude abonelik kullanım limiti doldu" + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
     return None
+
+
+class ClaudeSlotTimeout(TimeoutError):
+    """Waited too long for a free CLI slot: local congestion, not a slow Claude."""
 
 
 class ClaudeCLIError(RuntimeError):
@@ -533,10 +564,11 @@ def _kill_process_tree(proc: Any) -> None:
         pass
 
 
-def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float) -> str:
+def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float,
+                   usage_out: Optional[Dict[str, Any]] = None) -> str:
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
-            "--disable-slash-commands", "--output-format", "text"]
+            "--disable-slash-commands", "--output-format", "json"]
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
     with tempfile.TemporaryDirectory() as tmp:
@@ -549,18 +581,37 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             proc.communicate()
             raise TimeoutError(f"claude CLI timed out after {timeout:.0f}s") from None
     text = (out or "").strip()
-    if proc.returncode:
+    try:  # --output-format json wraps the answer with stop_reason/usage; plain text is accepted too
+        wrapper = json.loads(text)
+    except ValueError:
+        wrapper = None
+    if isinstance(wrapper, dict) and "session_id" in wrapper and "result" in wrapper:
+        text = str(wrapper.get("result") or "").strip()
+        usage = wrapper.get("usage") or {}
+        if usage_out is not None:
+            usage_out.update(
+                input_tokens=sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
+                output_tokens=int(usage.get("output_tokens") or 0),
+                cost_usd=float(wrapper.get("total_cost_usd") or 0.0),
+                stop_reason=wrapper.get("stop_reason"),
+            )
+        out = text
+        is_error = bool(wrapper.get("is_error"))
+    else:
+        is_error = False
+    failed = bool(proc.returncode) or is_error
+    if failed:
         reason = _classify_claude_output(f"{err or ''}\n{text}")
-    elif text and len(text) < 400:  # exit 0: only a non-JSON, CLI-style error line counts
+    elif text:  # exit 0: only a single-line CLI-style error that is NOT a JSON answer counts
         try:
             json.loads(text)
             reason = None
         except ValueError:
-            reason = _classify_claude_output(text)
+            reason = _classify_claude_output(text, whole=True)
     else:
         reason = None
-    if proc.returncode or not text or reason:
-        raise ClaudeCLIError(f"claude CLI exit {proc.returncode}: {(err or out or '').strip()[:150]}", reason)
+    if failed or not text or reason:
+        raise ClaudeCLIError(f"claude CLI exit {proc.returncode}: {(err or text or '').strip()[:150]}", reason)
     return out
 
 
@@ -587,7 +638,7 @@ class MultiLLMManager:
     NVIDIA_MODELS = ["nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"]
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
     CLAUDE_MODELS = ["haiku", "sonnet", "opus"]  # haiku first: cheapest subscription usage
-    _claude_slots = threading.Semaphore(max(1, _int_env("CLAUDE_MAX_CONCURRENT", 4) or 4))  # concurrent CLI processes
+    _claude_slots = threading.Semaphore(max(1, _int_env("CLAUDE_MAX_CONCURRENT", 6) or 6))  # concurrent CLI processes
 
     def __init__(self):
         self.providers: List[str] = []
@@ -995,14 +1046,26 @@ class MultiLLMManager:
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         for model_name in self.claude_models:
             try:
-                started = time.monotonic()
-                if not self._claude_slots.acquire(timeout=timeout):
-                    raise TimeoutError(f"claude CLI slot wait timed out after {timeout:.0f}s")
-                try:  # the slot wait counts against the same budget
-                    raw = run_claude_cli(system_prompt, user_prompt, model_name, max(1.0, timeout - (time.monotonic() - started)))
-                finally:
-                    self._claude_slots.release()
-                self._record_success("claude", model_name)
+                for attempt in (0, 1):  # an unparsable answer is retried once on the same provider
+                    started = time.monotonic()
+                    if not self._claude_slots.acquire(timeout=timeout):
+                        raise ClaudeSlotTimeout(f"claude CLI slot wait timed out after {timeout:.0f}s")
+                    usage: Dict[str, Any] = {}
+                    try:  # the slot wait counts against the same budget
+                        raw = run_claude_cli(system_prompt, user_prompt, model_name,
+                                             max(1.0, timeout - (time.monotonic() - started)), usage)
+                    finally:
+                        self._claude_slots.release()
+                    self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+                    if usage.get("cost_usd"):
+                        with self._lock:
+                            state = self.usage["claude"]
+                            state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + usage["cost_usd"], 6)
+                    try:
+                        _loads_json_loose(raw)
+                        break
+                    except json.JSONDecodeError:
+                        logger.info("CLAUDE yanıtı JSON olarak çözülemedi (deneme %d); aynı sağlayıcıyla yeniden deneniyor.", attempt + 1)
                 return raw
             except Exception as exc:
                 last_error = exc
@@ -1165,16 +1228,7 @@ class MultiLLMManager:
                 else:
                     extra = {"request_timeout": _translation_gemini_timeout()} if fast else {}
                     raw = self._call_gemini(system_prompt, user_prompt, response_schema, **extra)
-                clean = raw.strip()
-                if clean.startswith("```"):
-                    clean = clean.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-                try:
-                    data = json.loads(clean)
-                except json.JSONDecodeError:
-                    repaired = _remove_trailing_json_commas(clean)
-                    if repaired == clean:
-                        raise
-                    data = json.loads(repaired)
+                data = _loads_json_loose(raw)
                 data["_provider"] = provider
                 self._record_health(provider, time.monotonic() - call_started, "ok")
                 with self._lock:
@@ -1213,7 +1267,9 @@ class MultiLLMManager:
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
                     if provider == self.primary_provider:
                         # Two consecutive primary timeouts: long cooldown so calls stop paying the full timeout each.
-                        self._primary_timeouts = self._primary_timeouts + 1 if _is_timeout_error(exc) else 0
+                        slot_wait = any(isinstance(e, ClaudeSlotTimeout) for e in (exc, getattr(exc, "original_error", None)))
+                        if not slot_wait:  # local slot congestion is not a slow primary
+                            self._primary_timeouts = self._primary_timeouts + 1 if _is_timeout_error(exc) else 0
                         if self._primary_timeouts >= 2:
                             cooldown = max(cooldown, int(_float_env("PRIMARY_TIMEOUT_COOLDOWN_SECONDS", 300.0)))
                     if billing:

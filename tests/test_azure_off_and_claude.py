@@ -117,6 +117,7 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertIn("claude", self.manager("groq,claude", True).providers)
         with patch.dict(os.environ, {"GROQ_API_KEY": "g"}):
             os.environ.pop("LLM_ALLOWED_PROVIDERS", None)
+            os.environ.pop("LLM_PRIMARY_PROVIDER", None)  # a developer .env may set it
             with patch.object(lm, "claude_ready", return_value=True), patch("core.llm_manager.Groq"):
                 self.assertNotIn("claude", MultiLLMManager().providers)
 
@@ -275,6 +276,70 @@ class ClaudeProviderTests(unittest.TestCase):
         with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc):
             with self.assertRaises(RuntimeError):
                 lm.run_claude_cli("", "u", "haiku", 5)
+
+    def test_loose_json_shapes_seen_live(self):
+        extra_brace = '{"translations":{"tr":{"question":"Q","clarified_options":null}}}}\n'  # live haiku output
+        for raw in (extra_brace, '```json\n{"a": 1}\n```', 'Here you go:\n{"a": [1,],}', '{"a": 1}\n\nHope that helps!'):
+            self.assertIsInstance(lm._loads_json_loose(raw), dict)
+        with self.assertRaises(json.JSONDecodeError):
+            lm._loads_json_loose('{"a": ')
+        self.assertEqual(lm._loads_json_loose(extra_brace)["translations"]["tr"]["question"], "Q")
+
+    def test_unparsable_answer_retried_once_on_same_provider(self):
+        manager = self.manager("claude", True)
+        manager.providers = ["claude"]
+        with patch.object(lm, "run_claude_cli", side_effect=['{"a": ', '{"ok": true}']) as run:
+            self.assertTrue(manager.generate_trivia("s", "u")["ok"])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual({c.args[2] for c in run.call_args_list}, {"haiku"})
+
+    def test_json_wrapper_unwrapped_and_usage_recorded(self):
+        wrapper = json.dumps({"session_id": "x", "result": '{"a": 1}', "stop_reason": "end_turn", "total_cost_usd": 0.01,
+                              "usage": {"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 5,
+                                        "output_tokens": 8}})
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = (wrapper, "")
+        usage = {}
+        with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc) as popen:
+            self.assertEqual(lm.run_claude_cli("", "u", "haiku", 5, usage), '{"a": 1}')
+        self.assertIn("json", popen.call_args.args[0])
+        self.assertEqual((usage["input_tokens"], usage["output_tokens"], usage["cost_usd"]), (107, 8, 0.01))
+        manager = self.manager("claude", True)
+        with patch.object(lm, "run_claude_cli", side_effect=lambda *a: a[4].update(input_tokens=107, output_tokens=8, cost_usd=0.01) or '{"a": 1}'):
+            manager._call_claude("s", "u")
+        self.assertEqual((manager.usage["claude"]["input_tokens"], manager.usage["claude"]["cost_usd"]), (107, 0.01))
+
+    def test_real_limit_and_login_forms(self):
+        for text in ("You've hit your limit · resets 3pm", "You've hit your session limit · resets 5pm",
+                     "You've hit your 5-hour limit · resets 7:40pm (Europe/Istanbul)"):
+            self.assertIn("limit", lm._classify_claude_output(text))
+        self.assertIn("3pm", lm._classify_claude_output("You've hit your limit · resets 3pm"))
+        self.assertEqual(lm._classify_claude_output("Invalid API key · Please run /login"), lm._CLAUDE_LOGIN_REASON)
+        self.assertIsNone(lm._classify_claude_output("The invalid API key page says to /login"))
+
+    def test_exit_zero_requires_whole_short_text(self):
+        self.assertIsNone(lm._classify_claude_output("Sure.\nYou've hit your limit · resets 3pm\nBye", whole=True))
+        self.assertIsNone(lm._classify_claude_output("Not logged in\nand more text", whole=True))
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ("You've hit your limit · resets 3pm", "")
+        with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(lm.ClaudeCLIError) as ctx:
+                lm.run_claude_cli("", "u", "haiku", 5)
+            self.assertIn("limit", ctx.exception.reason)
+
+    def test_slot_wait_timeout_does_not_count_for_primary(self):
+        manager = self.manager("claude", True)
+        manager.providers = ["claude", "groq"]
+        manager.primary_provider = "claude"
+        with patch.object(lm, "run_claude_cli", side_effect=lm.ClaudeSlotTimeout("slot")):
+            for _ in range(3):
+                manager._provider_cooldown_until.clear()
+                with self.assertRaises(Exception):
+                    manager.generate_trivia("s", "u")
+        self.assertEqual(manager._primary_timeouts, 0)
+
+    def test_default_concurrency_is_six(self):
+        self.assertEqual(MultiLLMManager._claude_slots._value, 6)
 
 
 if __name__ == "__main__":

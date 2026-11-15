@@ -38,6 +38,7 @@ class TestMultiLLMManager(unittest.TestCase):
         }
         with patch.dict("os.environ", keys):
             os.environ.pop("LLM_ALLOWED_PROVIDERS", None)
+            os.environ.pop("LLM_PRIMARY_PROVIDER", None)  # a developer .env may set it
             manager = MultiLLMManager()
 
         self.assertEqual(manager.providers, ["gemini", "groq", "cohere", "nvidia"])
@@ -174,6 +175,7 @@ class FastTranslationFallbackTest(unittest.TestCase):
     def _manager(self):
         with patch.dict("os.environ", {"NVIDIA_API_KEY": "x", "COHERE_API_KEY": "y"}):
             os.environ.pop("LLM_ALLOWED_PROVIDERS", None)
+            os.environ.pop("LLM_PRIMARY_PROVIDER", None)  # a developer .env may set it
             m = MultiLLMManager()
         m.providers = ["nvidia", "cohere"]
         return m
