@@ -6,6 +6,7 @@ import json
 import random
 import logging
 import functools
+import glob
 import os
 import shutil
 import subprocess
@@ -445,9 +446,30 @@ def claude_cmd() -> Optional[str]:
     found_cmd = os.getenv("CLAUDE_CLI_CMD") or shutil.which("claude")
     if found_cmd:
         return found_cmd
-    root = os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")
-    found = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs if f in ("claude.exe", "claude")]
+    roots = [os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")]
+    roots += glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code"))
+    found = [os.path.join(d, f) for root in roots for d, _, fs in os.walk(root) for f in fs if f in ("claude.exe", "claude")]
     return max(found, key=os.path.getmtime) if found else None
+
+
+_CLAUDE_LOGIN_REASON = "Claude CLI'ye giriş yapılmamış — terminalde `claude auth login` çalıştırın"
+_CLAUDE_LIMIT_RE = re.compile(
+    r"usage limit|rate limit|5-hour limit|weekly limit|limit reached|limit will reset|out of (?:extra )?usage", re.I)
+
+
+def claude_failure_reason(error: Optional[BaseException]) -> Optional[str]:
+    """Turkish disable reason when a CLI failure is login/usage-limit related, else None (generic failure)."""
+    for _ in range(4):
+        if error is None:
+            return None
+        text = str(error)
+        if re.search(r"not logged in|/login|auth login", text, re.I):
+            return _CLAUDE_LOGIN_REASON
+        if _CLAUDE_LIMIT_RE.search(text):
+            reset = re.search(r"resets?(?: at)?\s+([^.\n]{1,30})", text, re.I)
+            return "Claude abonelik kullanım limiti doldu" + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
+        error = getattr(error, "original_error", None) or error.__cause__
+    return None
 
 
 def _claude_child_env() -> Dict[str, str]:
@@ -502,7 +524,8 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             _kill_process_tree(proc)
             proc.communicate()
             raise TimeoutError(f"claude CLI timed out after {timeout:.0f}s") from None
-    if proc.returncode or not (out or "").strip():
+    text = (out or "").strip()
+    if proc.returncode or not text or (len(text) < 400 and claude_failure_reason(RuntimeError(text))):
         raise RuntimeError(f"claude CLI exit {proc.returncode}: {(err or out or '').strip()[:150]}")
     return out
 
@@ -529,8 +552,8 @@ class MultiLLMManager:
     # translation-only model (400 on generation, echoes the prompt on translation). gpt-oss-120b: 410 Gone.
     NVIDIA_MODELS = ["nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"]
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-    CLAUDE_MODELS = ["sonnet", "haiku", "opus"]
-    _claude_slots = threading.Semaphore(3)  # at most 3 concurrent CLI processes
+    CLAUDE_MODELS = ["haiku", "sonnet", "opus"]  # haiku first: cheapest subscription usage
+    _claude_slots = threading.Semaphore(max(1, _int_env("CLAUDE_MAX_CONCURRENT", 4) or 4))  # concurrent CLI processes
 
     def __init__(self):
         self.providers: List[str] = []
@@ -563,6 +586,9 @@ class MultiLLMManager:
             if raw_provider_allowlist is not None
             else {"gemini", "groq", "cohere", "nvidia"}
         )
+        self.primary_provider = os.getenv("LLM_PRIMARY_PROVIDER", "").strip().casefold()
+        if self.primary_provider == "claude":
+            allowed_providers.add("claude")  # primary implies enabled
         if raw_provider_allowlist is None:
             logger.info(
                 "LLM_ALLOWED_PROVIDERS ayarlı değil; anahtarı bulunan sağlayıcılar yedek sırasıyla etkin."
@@ -613,6 +639,9 @@ class MultiLLMManager:
         # Claude CLI only when explicitly listed in LLM_ALLOWED_PROVIDERS (never in the default set) and logged in.
         if "claude" in allowed_providers and claude_ready():
             self.providers.append("claude")
+        if self.primary_provider and self.primary_provider not in self.providers:
+            logger.warning("LLM_PRIMARY_PROVIDER=%s ama sağlayıcı hazır değil (claude için CLI kurulu ve giriş yapılmış olmalı); "
+                           "diğer sağlayıcılarla devam ediliyor.", self.primary_provider)
 
         if not self.providers:
             if allowed_providers is not None:
@@ -921,7 +950,7 @@ class MultiLLMManager:
 
     def _call_claude(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
         last_error: Optional[Exception] = None
-        timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 60.0)
+        timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         for model_name in self.claude_models:
             try:
                 with self._claude_slots:
@@ -1031,7 +1060,7 @@ class MultiLLMManager:
                 index, provider = item
                 disabled = provider in self._provider_disabled_reason
                 cooling = float(self._provider_cooldown_until.get(provider, 0.0)) > now
-                return (disabled, cooling, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
+                return (disabled, cooling, provider != self.primary_provider, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
             return [provider for _i, provider in sorted(enumerate(self.providers), key=rank)]
 
     def generate_trivia(
@@ -1059,6 +1088,7 @@ class MultiLLMManager:
                     if any(o == "timeout" and now_m - t <= self.HEALTH_WINDOW_SECONDS
                            for t, _l, o in self._provider_health.get(p, ()))
                 }
+            slow.discard(self.primary_provider)  # one slow call must not demote the primary
             if slow:  # demote, never drop: a slow provider is still better than none
                 ordered_providers = [p for p in ordered_providers if p not in slow] + [
                     p for p in ordered_providers if p in slow
@@ -1153,7 +1183,12 @@ class MultiLLMManager:
                     marker in error_text
                     for marker in ("unauthorized", "invalid api key", "invalid_api_key", "authentication failed")
                 )
-                if billing:
+                claude_reason = claude_failure_reason(exc) if provider == "claude" else None
+                if claude_reason:
+                    with self._lock:
+                        self._provider_disabled_reason[provider] = claude_reason
+                    status_label = claude_reason
+                elif billing:
                     reason = billing_disabled_reason(provider)
                     with self._lock:
                         self._provider_disabled_reason[provider] = reason

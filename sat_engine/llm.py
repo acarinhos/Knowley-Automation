@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import glob
 import json
 import logging
 import os
@@ -162,10 +163,12 @@ def claude_cmd() -> str | None:
     c = get_env("SAT_CLAUDE_CMD") or shutil.which("claude")
     if c:
         return c
-    root = os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")
+    roots = [os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")]
+    roots += glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code"))
     found = []
-    for d, _, fs in os.walk(root):
-        found += [os.path.join(d, f) for f in fs if f in ("claude.exe", "claude")]
+    for root in roots:
+        for d, _, fs in os.walk(root):
+            found += [os.path.join(d, f) for f in fs if f in ("claude.exe", "claude")]
     return max(found, key=os.path.getmtime) if found else None
 
 

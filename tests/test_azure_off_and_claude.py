@@ -178,7 +178,62 @@ class ClaudeProviderTests(unittest.TestCase):
             data = manager.generate_trivia("s", "u")
         self.assertTrue(data["ok"])
         self.assertEqual(data["_provider"], "claude")
-        self.assertEqual(run.call_args.args[2], "sonnet")
+        self.assertEqual(run.call_args.args[2], "haiku")  # cheapest model first
+
+    def test_claude_cmd_finds_claude_data_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp, "Claude-Data", "abc", "claude-code", "1.0", "h", "claude.exe")
+            new = Path(tmp, "Claude-Data", "xyz", "claude-code", "2.0", "h", "claude.exe")
+            for i, f in enumerate((old, new)):
+                f.parent.mkdir(parents=True)
+                f.write_text("x")
+                os.utime(f, (1000 + i, 1000 + i))
+            with patch.dict(os.environ, {"LOCALAPPDATA": tmp, "APPDATA": os.path.join(tmp, "none"), "CLAUDE_CLI_CMD": ""}),                  patch.object(lm.shutil, "which", return_value=None):
+                self.assertEqual(lm.claude_cmd(), str(new))
+                with patch.dict(os.environ, {"CLAUDE_CLI_CMD": "/env/claude"}):
+                    self.assertEqual(lm.claude_cmd(), "/env/claude")  # env keeps priority
+
+    def test_primary_provider_first_and_not_demoted(self):
+        env = {"GROQ_API_KEY": "g", "LLM_ALLOWED_PROVIDERS": "groq", "LLM_PRIMARY_PROVIDER": "claude"}
+        with patch.dict(os.environ, env), patch.object(lm, "claude_ready", return_value=True),              patch("core.llm_manager.Groq"):
+            m = MultiLLMManager()
+        self.assertEqual(m.providers, ["groq", "claude"])  # primary implies enabled
+        for _ in range(3):
+            m._record_health("claude", 50.0, "timeout")
+        self.assertEqual(m._health_ordered_providers()[0], "claude")
+        m._provider_disabled_reason["claude"] = "x"
+        self.assertEqual(m._health_ordered_providers()[0], "groq")
+
+    def test_primary_not_ready_warns_and_continues(self):
+        env = {"GROQ_API_KEY": "g", "LLM_ALLOWED_PROVIDERS": "groq", "LLM_PRIMARY_PROVIDER": "claude"}
+        with patch.dict(os.environ, env), patch.object(lm, "claude_ready", return_value=False),              patch("core.llm_manager.Groq"), self.assertLogs("LLMManager", "WARNING") as logs:
+            m = MultiLLMManager()
+        self.assertEqual(m.providers, ["groq"])
+        self.assertIn("LLM_PRIMARY_PROVIDER", logs.output[0])
+
+    def test_failure_classification_disables_provider(self):
+        for text, expect in [("claude CLI exit 1: Not logged in · Please run /login", "giriş yapılmamış"),
+                             ("claude CLI exit 1: Claude usage limit reached. Your limit will reset at 5pm", "doldu"),
+                             ("claude CLI exit 1: 5-hour limit reached", "doldu")]:
+            manager = self.manager("claude", True)
+            manager.providers = ["claude"]
+            with patch.object(lm, "run_claude_cli", side_effect=RuntimeError(text)):
+                with self.assertRaises(Exception):
+                    manager.generate_trivia("s", "u")
+            self.assertIn(expect, manager._provider_disabled_reason["claude"])
+        manager = self.manager("claude", True)
+        manager.providers = ["claude"]
+        with patch.object(lm, "run_claude_cli", side_effect=RuntimeError("claude CLI exit 2: boom")):
+            with self.assertRaises(Exception):
+                manager.generate_trivia("s", "u")
+        self.assertNotIn("claude", manager._provider_disabled_reason)  # generic failure = short cooldown only
+
+    def test_limit_text_with_exit_zero_is_a_failure(self):
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ("Claude usage limit reached", "")
+        with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc):
+            with self.assertRaises(RuntimeError):
+                lm.run_claude_cli("", "u", "haiku", 5)
 
 
 if __name__ == "__main__":
