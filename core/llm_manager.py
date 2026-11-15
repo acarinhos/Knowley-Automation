@@ -569,6 +569,8 @@ def _kill_process_tree(proc: Any) -> None:
 
 _ISOLATION_CACHE: Dict[str, tuple] = {}
 _ISOLATION_FLAGS = ("--safe-mode", "--strict-mcp-config")
+_PROBED_FLAGS = _ISOLATION_FLAGS + ("--effort",)
+_EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 
 
 def _claude_isolation_flags(cmd: str) -> Optional[tuple]:
@@ -584,7 +586,7 @@ def _claude_isolation_flags(cmd: str) -> Optional[tuple]:
         return None
     if not help_text.strip():
         return None
-    flags = tuple(f for f in _ISOLATION_FLAGS if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text))
+    flags = tuple(f for f in _PROBED_FLAGS if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text))
     _ISOLATION_CACHE[cmd] = flags
     return flags
 
@@ -607,19 +609,21 @@ def _warn_if_context_bloat(usage: Dict[str, Any], prompt_chars: int) -> None:
 
 
 def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float,
-                   usage_out: Optional[Dict[str, Any]] = None) -> str:
+                   usage_out: Optional[Dict[str, Any]] = None, effort: Optional[str] = None) -> str:
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
             "--disable-slash-commands", "--output-format", "json"]
     flags = _claude_isolation_flags(argv[0])
-    if flags is None or len(flags) < len(_ISOLATION_FLAGS):
+    if flags is None or not all(f in flags for f in _ISOLATION_FLAGS):
         if os.getenv("CLAUDE_REQUIRE_ISOLATION", "1").strip().casefold() not in {"0", "false", "no", "off"}:
             raise ClaudeCLIError("claude CLI isolation flags missing", _ISOLATION_MISSING_REASON)
         global _isolation_warned
         if not _isolation_warned:
             _isolation_warned = True
             logger.warning("Claude CLI izolasyon bayrakları yok: %s", _ISOLATION_MISSING_REASON)
-    argv += list(flags or ())
+    argv += [f for f in (flags or ()) if f in _ISOLATION_FLAGS]
+    if effort and effort.casefold() in _EFFORT_LEVELS and "--effort" in (flags or ()):
+        argv += ["--effort", effort.casefold()]  # fewer thinking tokens; skipped silently on CLIs without the flag
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
     with tempfile.TemporaryDirectory() as tmp:
@@ -1096,7 +1100,10 @@ class MultiLLMManager:
             raise ProviderCallError("Gemini", last_error) from last_error
         raise RuntimeError("Gemini modellerinin hiçbirine erişilemedi.")
 
-    def _call_claude(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
+    def _call_claude(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None,
+                     fast: bool = False) -> str:
+        effort = (os.getenv("CLAUDE_TRANSLATION_EFFORT", "low") if fast else os.getenv("CLAUDE_GENERATION_EFFORT", "")).strip()
+        effort_kw = {"effort": effort} if effort else {}
         last_error: Optional[Exception] = None
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         for model_name in self.claude_models:
@@ -1109,7 +1116,7 @@ class MultiLLMManager:
                     usage: Dict[str, Any] = {}
                     try:  # the slot wait counts against the same budget
                         raw = run_claude_cli(system_prompt, user_prompt, model_name,
-                                             max(1.0, timeout - (time.monotonic() - started)), usage)
+                                             max(1.0, timeout - (time.monotonic() - started)), usage, **effort_kw)
                     finally:
                         self._claude_slots.release()
                     try:
@@ -1294,7 +1301,7 @@ class MultiLLMManager:
                     extra = {"request_timeout": _float_env("FAST_CALL_TIMEOUT_SECONDS", 20.0)} if fast else {}
                     raw = call(system_prompt, user_prompt, **token_kwargs, **extra)
                 elif provider == "claude":
-                    raw = self._call_claude(system_prompt, user_prompt, **token_kwargs)
+                    raw = self._call_claude(system_prompt, user_prompt, fast=fast, **token_kwargs)
                 else:
                     extra = {"request_timeout": _translation_gemini_timeout()} if fast else {}
                     raw = self._call_gemini(system_prompt, user_prompt, response_schema, **extra)

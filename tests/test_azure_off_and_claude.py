@@ -376,6 +376,29 @@ class ClaudeProviderTests(unittest.TestCase):
                 with patch.dict(os.environ, {"CLAUDE_REQUIRE_ISOLATION": "0"}):
                     self.assertEqual(lm.run_claude_cli("", "u", "haiku", 5), '{"a": 1}')
 
+    def _effort_argv(self, flags, effort="low"):
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ('{"a": 1}', "")
+        with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc) as popen, \
+             patch.object(lm, "_claude_isolation_flags", return_value=flags):
+            lm.run_claude_cli("", "u", "haiku", 5, effort=effort)
+        return popen.call_args.args[0]
+
+    def test_effort_flag_only_when_cli_lists_it(self):
+        argv = self._effort_argv(lm._ISOLATION_FLAGS + ("--effort",))
+        self.assertEqual(argv[argv.index("--effort") + 1], "low")
+        self.assertNotIn("--effort", self._effort_argv(lm._ISOLATION_FLAGS))  # help lacks it
+        self.assertNotIn("--effort", self._effort_argv(lm._ISOLATION_FLAGS + ("--effort",), effort="bogus"))
+
+    def test_translation_calls_default_to_low_effort_generation_to_cli_default(self):
+        manager = self.manager("claude", True)
+        for fast, env, expected in ((True, {}, "low"), (True, {"CLAUDE_TRANSLATION_EFFORT": "medium"}, "medium"),
+                                    (False, {}, None), (False, {"CLAUDE_GENERATION_EFFORT": "high"}, "high")):
+            with patch.dict(os.environ, env), patch.object(lm, "run_claude_cli", return_value='{"a": 1}') as run:
+                os.environ.pop("CLAUDE_GENERATION_EFFORT", None) if "CLAUDE_GENERATION_EFFORT" not in env else None
+                manager._call_claude("s", "u", fast=fast)
+            self.assertEqual(run.call_args.kwargs.get("effort"), expected, (fast, env))
+
     def test_context_bloat_warns_once(self):
         lm._claude_context_warned = False
         self.addCleanup(setattr, lm, "_claude_context_warned", False)
