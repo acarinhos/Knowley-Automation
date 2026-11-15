@@ -104,6 +104,10 @@ class ClaudeProviderTests(unittest.TestCase):
     def setUp(self):
         lm.claude_ready.cache_clear()
         self.addCleanup(lm.claude_ready.cache_clear)
+        self.orig_flags = lm._claude_isolation_flags
+        self.flags_patch = patch.object(lm, "_claude_isolation_flags", return_value=lm._ISOLATION_FLAGS)
+        self.flags_patch.start()
+        self.addCleanup(lambda: self.flags_patch.stop() if self.flags_patch.is_local else None)
 
     def manager(self, allowed, ready):
         env = {"GROQ_API_KEY": "g", "LLM_ALLOWED_PROVIDERS": allowed}
@@ -279,10 +283,11 @@ class ClaudeProviderTests(unittest.TestCase):
 
     def test_loose_json_shapes_seen_live(self):
         extra_brace = '{"translations":{"tr":{"question":"Q","clarified_options":null}}}}\n'  # live haiku output
-        for raw in (extra_brace, '```json\n{"a": 1}\n```', 'Here you go:\n{"a": [1,],}', '{"a": 1}\n\nHope that helps!'):
+        for raw in (extra_brace, '```json\n{"a": 1}\n```', '{"a": [1,],}', '{"a": 1}\n\nHope that helps!'):
             self.assertIsInstance(lm._loads_json_loose(raw), dict)
-        with self.assertRaises(json.JSONDecodeError):
-            lm._loads_json_loose('{"a": ')
+        for bad in ('{"a": ', 'Here you go:\n{"a": 1}', '[{"a": 1}]', '{"a": 1}\n{"b": 2}', '{"a": 1} and [2]', '"x"'):
+            with self.assertRaises(json.JSONDecodeError, msg=bad):
+                lm._loads_json_loose(bad)
         self.assertEqual(lm._loads_json_loose(extra_brace)["translations"]["tr"]["question"], "Q")
 
     def test_unparsable_answer_retried_once_on_same_provider(self):
@@ -294,7 +299,7 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertEqual({c.args[2] for c in run.call_args_list}, {"haiku"})
 
     def test_json_wrapper_unwrapped_and_usage_recorded(self):
-        wrapper = json.dumps({"session_id": "x", "result": '{"a": 1}', "stop_reason": "end_turn", "total_cost_usd": 0.01,
+        wrapper = json.dumps({"type": "result", "session_id": "x", "result": '{"a": 1}', "stop_reason": "end_turn", "total_cost_usd": 0.01,
                               "usage": {"input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 5,
                                         "output_tokens": 8}})
         proc = MagicMock(returncode=0)
@@ -343,24 +348,33 @@ class ClaudeProviderTests(unittest.TestCase):
 
 
     def test_isolation_flags_only_when_help_lists_them(self):
-        lm._claude_isolation_flags.cache_clear()
-        self.addCleanup(lm._claude_isolation_flags.cache_clear)
-        def run_with(help_text):
-            lm._claude_isolation_flags.cache_clear()
-            proc = MagicMock(returncode=0)
-            proc.communicate.return_value = ('{"a": 1}', "")
-            with patch.object(lm, "claude_cmd", return_value="claude"), \
-                 patch.object(lm.subprocess, "run", return_value=MagicMock(stdout=help_text)), \
-                 patch.object(lm.subprocess, "Popen", return_value=proc) as popen:
-                lm.run_claude_cli("S", "U", "haiku", 5)
-            return popen.call_args.args[0]
-        argv = run_with("--safe-mode  x\n--strict-mcp-config y")
-        self.assertIn("--safe-mode", argv)
-        self.assertIn("--strict-mcp-config", argv)
-        argv = run_with("--strict-mcp-config y")
-        self.assertNotIn("--safe-mode", argv)
-        self.assertIn("--strict-mcp-config", argv)
-        self.assertNotIn("--safe-mode", run_with("nothing"))
+        original = self.orig_flags
+        self.flags_patch.stop()
+        self.addCleanup(self.flags_patch.start)  # tearDown stop stays balanced
+        self.addCleanup(lm._ISOLATION_CACHE.clear)
+        def probe(help_text):
+            lm._ISOLATION_CACHE.clear()
+            with patch.object(lm.subprocess, "run", return_value=MagicMock(stdout=help_text)):
+                return original("claude")
+        self.assertEqual(probe("--safe-mode  x\n--strict-mcp-config y"), ("--safe-mode", "--strict-mcp-config"))
+        self.assertEqual(probe("--strict-mcp-config y"), ("--strict-mcp-config",))
+        self.assertEqual(probe("--safe-mode-extra z"), ())  # exact token, not substring
+        lm._ISOLATION_CACHE.clear()
+        with patch.object(lm.subprocess, "run", side_effect=OSError("boom")):
+            self.assertIsNone(original("claude"))
+        self.assertNotIn("claude", lm._ISOLATION_CACHE)  # failed probe is not cached
+
+    def test_missing_isolation_flags_refuse_provider_unless_opted_out(self):
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ('{"a": 1}', "")
+        with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc) as popen:
+            with patch.object(lm, "_claude_isolation_flags", return_value=("--safe-mode",)):
+                with self.assertRaises(lm.ClaudeCLIError) as ctx:
+                    lm.run_claude_cli("", "u", "haiku", 5)
+                self.assertIn("CLAUDE_REQUIRE_ISOLATION", ctx.exception.reason)
+                popen.assert_not_called()
+                with patch.dict(os.environ, {"CLAUDE_REQUIRE_ISOLATION": "0"}):
+                    self.assertEqual(lm.run_claude_cli("", "u", "haiku", 5), '{"a": 1}')
 
     def test_context_bloat_warns_once(self):
         lm._claude_context_warned = False
@@ -372,6 +386,29 @@ class ClaudeProviderTests(unittest.TestCase):
         lm._claude_context_warned = False
         with self.assertNoLogs("LLMManager", "WARNING"):
             lm._warn_if_context_bloat({"input_tokens": 1500}, 3000)
+
+
+    def test_error_wrapper_is_failure_not_answer(self):
+        for wrapper in ({"type": "result", "subtype": "error_max_turns", "is_error": False, "session_id": "x"},
+                        {"type": "result", "subtype": "success", "is_error": True, "result": "boom", "session_id": "x"}):
+            proc = MagicMock(returncode=0)
+            proc.communicate.return_value = (json.dumps(wrapper), "")
+            with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc):
+                with self.assertRaises(lm.ClaudeCLIError):
+                    lm.run_claude_cli("", "u", "haiku", 5)
+
+    def test_unparsable_not_recorded_as_success_and_max_tokens_not_retried(self):
+        manager = self.manager("claude", True)
+        def fake(*a):
+            a[4].update(input_tokens=10, output_tokens=5, cost_usd=0.5, stop_reason="max_tokens")
+            return '{"a": '
+        with patch.object(lm, "run_claude_cli", side_effect=fake) as run:
+            with self.assertRaises(Exception):
+                manager._call_claude("s", "u")
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(manager.usage["claude"]["requests"], 0)
+        self.assertEqual(manager.usage["claude"]["output_tokens"], 5)
+        self.assertEqual(manager.usage["claude"]["cost_usd"], 0.5)
 
 
 if __name__ == "__main__":

@@ -200,16 +200,24 @@ def _claude_env() -> dict:
             if (k.upper() in _ENV_KEEP or k.upper().startswith("CLAUDE_CODE_OAUTH")) and not k.upper().endswith("_API_KEY")}
 
 
-@functools.lru_cache(maxsize=None)
+_FLAGS_CACHE: dict = {}
+
+
 def _claude_flags(cmd: str) -> tuple:
-    """Isolation flags this CLI build advertises in --help (never runs a prompt)."""
+    """Isolation flags this CLI build advertises in --help (never runs a prompt); a failed probe is not cached."""
+    if cmd in _FLAGS_CACHE:
+        return _FLAGS_CACHE[cmd]
     want = ("--safe-mode", "--strict-mcp-config", "--setting-sources")
     try:
         with tempfile.TemporaryDirectory() as tmp:
             h = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30, env=_claude_env(), cwd=tmp).stdout
     except Exception:  # noqa: BLE001
         return ()
-    return tuple(f for f in want if f in h)
+    if not (h or "").strip():
+        return ()
+    flags = tuple(f for f in want if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", h))
+    _FLAGS_CACHE[cmd] = flags
+    return flags
 
 
 def _kill_tree(p) -> None:

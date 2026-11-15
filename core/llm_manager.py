@@ -39,27 +39,30 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _loads_json_loose(raw: str) -> Any:
-    """json.loads tolerant of code fences, trailing commas and junk after the first complete object
-    (observed live: Claude haiku emitting one extra closing brace)."""
+    """json.loads tolerant of code fences, trailing commas and trailing junk after ONE complete top-level object
+    (observed live: Claude haiku emitting one extra closing brace). Always returns a dict; rejects prose before the
+    object, top-level arrays, and a second object/array after the first."""
     clean = raw.strip()
     if clean.startswith("```"):
         clean = clean.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    if not clean.startswith("{"):
+        raise json.JSONDecodeError("JSON nesnesi bekleniyordu", clean, 0)
     try:
-        return json.loads(clean)
+        data = json.loads(clean)
     except json.JSONDecodeError as first:
         repaired = _remove_trailing_json_commas(clean)
-        if repaired != clean:
+        try:
+            data = json.loads(repaired)
+        except json.JSONDecodeError:
             try:
-                return json.loads(repaired)
+                data, end = json.JSONDecoder().raw_decode(repaired)
             except json.JSONDecodeError:
-                pass
-        start = repaired.find("{")
-        if start >= 0:
-            try:
-                return json.JSONDecoder().raw_decode(repaired[start:])[0]
-            except json.JSONDecodeError:
-                pass
-        raise first
+                raise first from None
+            if "{" in repaired[end:] or "[" in repaired[end:]:
+                raise first from None
+    if not isinstance(data, dict):
+        raise json.JSONDecodeError("JSON nesnesi bekleniyordu", clean, 0)
+    return data
 
 
 def _remove_trailing_json_commas(source: str) -> str:
@@ -564,17 +567,31 @@ def _kill_process_tree(proc: Any) -> None:
         pass
 
 
-@functools.lru_cache(maxsize=None)
-def _claude_isolation_flags(cmd: str) -> tuple:
-    """--safe-mode / --strict-mcp-config, only if this CLI build lists them in --help (without them every call
-    loaded ~460k tokens of user context). Cached per executable."""
+_ISOLATION_CACHE: Dict[str, tuple] = {}
+_ISOLATION_FLAGS = ("--safe-mode", "--strict-mcp-config")
+
+
+def _claude_isolation_flags(cmd: str) -> Optional[tuple]:
+    """Flags (exact tokens) this CLI lists in --help; None when the probe FAILED (never cached, retried next call).
+    Without them every call loaded ~460k tokens of user context."""
+    if cmd in _ISOLATION_CACHE:
+        return _ISOLATION_CACHE[cmd]
     try:
         with tempfile.TemporaryDirectory() as tmp:
             help_text = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30,
-                                       env=_claude_child_env(), cwd=tmp).stdout
+                                       env=_claude_child_env(), cwd=tmp).stdout or ""
     except Exception:
-        return ()
-    return tuple(f for f in ("--safe-mode", "--strict-mcp-config") if f in help_text)
+        return None
+    if not help_text.strip():
+        return None
+    flags = tuple(f for f in _ISOLATION_FLAGS if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text))
+    _ISOLATION_CACHE[cmd] = flags
+    return flags
+
+
+_ISOLATION_MISSING_REASON = ("Claude CLI --safe-mode/--strict-mcp-config bayraklarını desteklemiyor (veya sürüm sorgulanamadı); "
+                             "her çağrı yüzbinlerce token bağlam yükler. CLI'yi güncelleyin ya da CLAUDE_REQUIRE_ISOLATION=0 ile kapatın")
+_isolation_warned = False
 
 
 _claude_context_warned = False
@@ -594,7 +611,15 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
             "--disable-slash-commands", "--output-format", "json"]
-    argv += list(_claude_isolation_flags(argv[0]))
+    flags = _claude_isolation_flags(argv[0])
+    if flags is None or len(flags) < len(_ISOLATION_FLAGS):
+        if os.getenv("CLAUDE_REQUIRE_ISOLATION", "1").strip().casefold() not in {"0", "false", "no", "off"}:
+            raise ClaudeCLIError("claude CLI isolation flags missing", _ISOLATION_MISSING_REASON)
+        global _isolation_warned
+        if not _isolation_warned:
+            _isolation_warned = True
+            logger.warning("Claude CLI izolasyon bayrakları yok: %s", _ISOLATION_MISSING_REASON)
+    argv += list(flags or ())
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
     with tempfile.TemporaryDirectory() as tmp:
@@ -611,7 +636,7 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
         wrapper = json.loads(text)
     except ValueError:
         wrapper = None
-    if isinstance(wrapper, dict) and "session_id" in wrapper and "result" in wrapper:
+    if isinstance(wrapper, dict) and (wrapper.get("type") == "result" or "session_id" in wrapper):
         text = str(wrapper.get("result") or "").strip()
         usage = wrapper.get("usage") or {}
         if usage_out is not None:
@@ -624,7 +649,9 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
         if usage_out:
             _warn_if_context_bloat(usage_out, len(system_prompt) + len(user_prompt))
         out = text
-        is_error = bool(wrapper.get("is_error"))
+        is_error = bool(wrapper.get("is_error")) or wrapper.get("subtype", "success") != "success"
+        if is_error and not text:
+            text = str(wrapper.get("subtype") or "error")
     else:
         is_error = False
     failed = bool(proc.returncode) or is_error
@@ -1078,26 +1105,41 @@ class MultiLLMManager:
                     started = time.monotonic()
                     if not self._claude_slots.acquire(timeout=timeout):
                         raise ClaudeSlotTimeout(f"claude CLI slot wait timed out after {timeout:.0f}s")
+                    slot_wait = time.monotonic() - started
                     usage: Dict[str, Any] = {}
                     try:  # the slot wait counts against the same budget
                         raw = run_claude_cli(system_prompt, user_prompt, model_name,
                                              max(1.0, timeout - (time.monotonic() - started)), usage)
                     finally:
                         self._claude_slots.release()
-                    self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
-                    if usage.get("cost_usd"):
-                        with self._lock:
-                            state = self.usage["claude"]
-                            state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + usage["cost_usd"], 6)
                     try:
                         _loads_json_loose(raw)
-                        break
+                        parsed = True
                     except json.JSONDecodeError:
-                        logger.info("CLAUDE yanıtı JSON olarak çözülemedi (deneme %d); aynı sağlayıcıyla yeniden deneniyor.", attempt + 1)
+                        parsed = False
+                    with self._lock:  # real consumption is counted either way
+                        state = self.usage["claude"]
+                        state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + float(usage.get("cost_usd") or 0), 6)
+                    if parsed:
+                        self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+                    else:
+                        with self._lock:
+                            state["input_tokens"] = int(state.get("input_tokens", 0)) + int(usage.get("input_tokens") or 0)
+                            state["output_tokens"] = int(state.get("output_tokens", 0)) + int(usage.get("output_tokens") or 0)
+                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s parse_ok=%s deneme=%d",
+                                model_name, time.monotonic() - started, slot_wait, usage.get("input_tokens"),
+                                usage.get("output_tokens"), parsed, attempt + 1)
+                    if parsed:
+                        break
+                    if usage.get("stop_reason") == "max_tokens":
+                        truncated = ClaudeCLIError("claude yanıtı max_tokens nedeniyle kesildi")
+                        truncated.truncated = True
+                        raise truncated
+                    logger.info("CLAUDE yanıtı JSON olarak çözülemedi (deneme %d); aynı sağlayıcıyla yeniden deneniyor.", attempt + 1)
                 return raw
             except Exception as exc:
                 last_error = exc
-                if _is_timeout_error(exc):
+                if _is_timeout_error(exc) or getattr(exc, "truncated", False):
                     break
         if last_error:
             raise ProviderCallError("Claude", last_error) from last_error
@@ -1258,6 +1300,8 @@ class MultiLLMManager:
                     raw = self._call_gemini(system_prompt, user_prompt, response_schema, **extra)
                 data = _loads_json_loose(raw)
                 data["_provider"] = provider
+                logger.info("LLM çağrısı tamam: sağlayıcı=%s amaç=%s süre=%.1fs", provider,
+                            "çeviri" if fast else "üretim", time.monotonic() - call_started)
                 self._record_health(provider, time.monotonic() - call_started, "ok")
                 with self._lock:
                     data["_quota"] = dict(self.last_call)
