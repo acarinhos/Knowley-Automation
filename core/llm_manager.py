@@ -39,29 +39,25 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _loads_json_loose(raw: str) -> Any:
-    """json.loads tolerant of code fences, trailing commas and trailing junk after ONE complete top-level object
-    (observed live: Claude haiku emitting one extra closing brace). Always returns a dict; rejects prose before the
-    object, top-level arrays, and a second object/array after the first."""
-    clean = raw.strip()
-    if clean.startswith("```"):
-        clean = clean.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-    if not clean.startswith("{"):
+    """Lenient parse of ONE top-level JSON object, for every provider: BOM, code fences (any case, anywhere),
+    prose before the first '{', trailing commas, stray closing braces and trailing prose. Rejects truncation
+    (never falls back to an inner object), top-level arrays and a second JSON value right after the first."""
+    clean = raw.lstrip("\ufeff").strip()
+    fenced = re.search(r"```[A-Za-z]*[ \t]*\r?\n?(.*?)(?:```|\Z)", clean, re.S)
+    if fenced:
+        clean = fenced.group(1).strip()
+    start = clean.find("{")
+    if start < 0 or clean.startswith("["):
         raise json.JSONDecodeError("JSON nesnesi bekleniyordu", clean, 0)
+    payload = clean[start:]
+    decoder = json.JSONDecoder()
     try:
-        data = json.loads(clean)
-    except json.JSONDecodeError as first:
-        repaired = _remove_trailing_json_commas(clean)
-        try:
-            data = json.loads(repaired)
-        except json.JSONDecodeError:
-            try:
-                data, end = json.JSONDecoder().raw_decode(repaired)
-            except json.JSONDecodeError:
-                raise first from None
-            if "{" in repaired[end:] or "[" in repaired[end:]:
-                raise first from None
-    if not isinstance(data, dict):
-        raise json.JSONDecodeError("JSON nesnesi bekleniyordu", clean, 0)
+        data, end = decoder.raw_decode(payload)
+    except json.JSONDecodeError:
+        payload = _remove_trailing_json_commas(payload)
+        data, end = decoder.raw_decode(payload)  # still invalid -> JSONDecodeError
+    if payload[end:].lstrip(" \t\r\n}`,").startswith(("{", "[")):
+        raise json.JSONDecodeError("JSON nesnesinden sonra ikinci değer var", clean, start + end)
     return data
 
 
@@ -568,6 +564,7 @@ def _kill_process_tree(proc: Any) -> None:
 
 
 _ISOLATION_CACHE: Dict[str, tuple] = {}
+_PROBE_LOCK = threading.Lock()  # one --help probe at a time; also guards _isolation_warned
 _ISOLATION_FLAGS = ("--safe-mode", "--strict-mcp-config")
 _PROBED_FLAGS = _ISOLATION_FLAGS + ("--effort",)
 _EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
@@ -576,19 +573,20 @@ _EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
 def _claude_isolation_flags(cmd: str) -> Optional[tuple]:
     """Flags (exact tokens) this CLI lists in --help; None when the probe FAILED (never cached, retried next call).
     Without them every call loaded ~460k tokens of user context."""
-    if cmd in _ISOLATION_CACHE:
-        return _ISOLATION_CACHE[cmd]
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            help_text = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30,
-                                       env=_claude_child_env(), cwd=tmp).stdout or ""
-    except Exception:
-        return None
-    if not help_text.strip():
-        return None
-    flags = tuple(f for f in _PROBED_FLAGS if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text))
-    _ISOLATION_CACHE[cmd] = flags
-    return flags
+    with _PROBE_LOCK:
+        if cmd in _ISOLATION_CACHE:
+            return _ISOLATION_CACHE[cmd]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                help_text = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30,
+                                           env=_claude_child_env(), cwd=tmp).stdout or ""
+        except Exception:
+            return None
+        if not help_text.strip():
+            return None
+        flags = tuple(f for f in _PROBED_FLAGS if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text))
+        _ISOLATION_CACHE[cmd] = flags
+        return flags
 
 
 _ISOLATION_MISSING_REASON = ("Claude CLI --safe-mode/--strict-mcp-config bayraklarını desteklemiyor (veya sürüm sorgulanamadı); "
@@ -618,8 +616,9 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
         if os.getenv("CLAUDE_REQUIRE_ISOLATION", "1").strip().casefold() not in {"0", "false", "no", "off"}:
             raise ClaudeCLIError("claude CLI isolation flags missing", _ISOLATION_MISSING_REASON)
         global _isolation_warned
-        if not _isolation_warned:
-            _isolation_warned = True
+        with _PROBE_LOCK:
+            first_warning, _isolation_warned = not _isolation_warned, True
+        if first_warning:
             logger.warning("Claude CLI izolasyon bayrakları yok: %s", _ISOLATION_MISSING_REASON)
     argv += [f for f in (flags or ()) if f in _ISOLATION_FLAGS]
     if effort and effort.casefold() in _EFFORT_LEVELS and "--effort" in (flags or ()):
@@ -653,7 +652,7 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
         if usage_out:
             _warn_if_context_bloat(usage_out, len(system_prompt) + len(user_prompt))
         out = text
-        is_error = bool(wrapper.get("is_error")) or wrapper.get("subtype", "success") != "success"
+        is_error = bool(wrapper.get("is_error")) or (wrapper.get("subtype") or "success") != "success"
         if is_error and not text:
             text = str(wrapper.get("subtype") or "error")
     else:

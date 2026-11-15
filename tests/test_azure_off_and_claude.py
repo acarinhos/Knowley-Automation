@@ -283,9 +283,15 @@ class ClaudeProviderTests(unittest.TestCase):
 
     def test_loose_json_shapes_seen_live(self):
         extra_brace = '{"translations":{"tr":{"question":"Q","clarified_options":null}}}}\n'  # live haiku output
-        for raw in (extra_brace, '```json\n{"a": 1}\n```', '{"a": [1,],}', '{"a": 1}\n\nHope that helps!'):
-            self.assertIsInstance(lm._loads_json_loose(raw), dict)
-        for bad in ('{"a": ', 'Here you go:\n{"a": 1}', '[{"a": 1}]', '{"a": 1}\n{"b": 2}', '{"a": 1} and [2]', '"x"'):
+        accepted = (extra_brace, '```json\n{"a": 1}\n```', '{"a": [1,],}', '{"a": 1}\n\nHope that helps!',
+                    'Here is JSON: {"a": 1}', '\ufeff{"a": 1}', '```JSON\n{"a": 1}\n```',
+                    'Sure:\n```json\n{"a": 1}\n```', '{"a":1}\nNote: use {x}', '{"a":1} see [1]',
+                    '```json\n{"a": 1}\n```\nHope that helps {x}')
+        for raw in accepted:
+            self.assertIsInstance(lm._loads_json_loose(raw), dict, raw)
+        rejected = ('{"a": ', '{"a": {"b":1}, "c": ', '{"a":1}{"b":2}', '{"a": 1}\n{"b": 2}', '{"a": 1} [2]',
+                    '[{"a": 1}]', '"x"')
+        for bad in rejected:
             with self.assertRaises(json.JSONDecodeError, msg=bad):
                 lm._loads_json_loose(bad)
         self.assertEqual(lm._loads_json_loose(extra_brace)["translations"]["tr"]["question"], "Q")
