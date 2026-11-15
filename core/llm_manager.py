@@ -564,11 +564,37 @@ def _kill_process_tree(proc: Any) -> None:
         pass
 
 
+@functools.lru_cache(maxsize=None)
+def _claude_isolation_flags(cmd: str) -> tuple:
+    """--safe-mode / --strict-mcp-config, only if this CLI build lists them in --help (without them every call
+    loaded ~460k tokens of user context). Cached per executable."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            help_text = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30,
+                                       env=_claude_child_env(), cwd=tmp).stdout
+    except Exception:
+        return ()
+    return tuple(f for f in ("--safe-mode", "--strict-mcp-config") if f in help_text)
+
+
+_claude_context_warned = False
+
+
+def _warn_if_context_bloat(usage: Dict[str, Any], prompt_chars: int) -> None:
+    global _claude_context_warned
+    if not _claude_context_warned and usage.get("input_tokens", 0) > prompt_chars // 3 + 50_000:
+        _claude_context_warned = True
+        logger.warning("Claude CLI çağrısı beklenenden çok fazla girdi bağlamı yüklüyor (%d token); abonelik kotası hızla "
+                       "tükenebilir. CLI'nin --safe-mode/--strict-mcp-config desteğini ve MCP/eklenti ayarlarını kontrol edin.",
+                       usage["input_tokens"])
+
+
 def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float,
                    usage_out: Optional[Dict[str, Any]] = None) -> str:
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
             "--disable-slash-commands", "--output-format", "json"]
+    argv += list(_claude_isolation_flags(argv[0]))
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
     with tempfile.TemporaryDirectory() as tmp:
@@ -595,6 +621,8 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
                 cost_usd=float(wrapper.get("total_cost_usd") or 0.0),
                 stop_reason=wrapper.get("stop_reason"),
             )
+        if usage_out:
+            _warn_if_context_bloat(usage_out, len(system_prompt) + len(user_prompt))
         out = text
         is_error = bool(wrapper.get("is_error"))
     else:

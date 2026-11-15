@@ -342,5 +342,37 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertEqual(MultiLLMManager._claude_slots._value, 6)
 
 
+    def test_isolation_flags_only_when_help_lists_them(self):
+        lm._claude_isolation_flags.cache_clear()
+        self.addCleanup(lm._claude_isolation_flags.cache_clear)
+        def run_with(help_text):
+            lm._claude_isolation_flags.cache_clear()
+            proc = MagicMock(returncode=0)
+            proc.communicate.return_value = ('{"a": 1}', "")
+            with patch.object(lm, "claude_cmd", return_value="claude"), \
+                 patch.object(lm.subprocess, "run", return_value=MagicMock(stdout=help_text)), \
+                 patch.object(lm.subprocess, "Popen", return_value=proc) as popen:
+                lm.run_claude_cli("S", "U", "haiku", 5)
+            return popen.call_args.args[0]
+        argv = run_with("--safe-mode  x\n--strict-mcp-config y")
+        self.assertIn("--safe-mode", argv)
+        self.assertIn("--strict-mcp-config", argv)
+        argv = run_with("--strict-mcp-config y")
+        self.assertNotIn("--safe-mode", argv)
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertNotIn("--safe-mode", run_with("nothing"))
+
+    def test_context_bloat_warns_once(self):
+        lm._claude_context_warned = False
+        self.addCleanup(setattr, lm, "_claude_context_warned", False)
+        with self.assertLogs("LLMManager", "WARNING") as logs:
+            lm._warn_if_context_bloat({"input_tokens": 460000}, 3000)
+            lm._warn_if_context_bloat({"input_tokens": 460000}, 3000)
+        self.assertEqual(len(logs.output), 1)
+        lm._claude_context_warned = False
+        with self.assertNoLogs("LLMManager", "WARNING"):
+            lm._warn_if_context_bloat({"input_tokens": 1500}, 3000)
+
+
 if __name__ == "__main__":
     unittest.main()

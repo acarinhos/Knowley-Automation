@@ -203,7 +203,7 @@ def _claude_env() -> dict:
 @functools.lru_cache(maxsize=None)
 def _claude_flags(cmd: str) -> tuple:
     """Isolation flags this CLI build advertises in --help (never runs a prompt)."""
-    want = ("--strict-mcp-config", "--setting-sources")
+    want = ("--safe-mode", "--strict-mcp-config", "--setting-sources")
     try:
         with tempfile.TemporaryDirectory() as tmp:
             h = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30, env=_claude_env(), cwd=tmp).stdout
@@ -231,7 +231,7 @@ def _call_claude(prompt, system, images, json_mode):
     flags = _claude_flags(exe)
     cmd = [exe, "-p", "--model", model_for("claude"), "--tools", "", "--no-session-persistence",
            "--disable-slash-commands", "--output-format", "text"]
-    cmd += (["--strict-mcp-config"] if "--strict-mcp-config" in flags else []) + (["--setting-sources", ""] if "--setting-sources" in flags else [])
+    cmd += (["--safe-mode"] if "--safe-mode" in flags else []) + (["--strict-mcp-config"] if "--strict-mcp-config" in flags else []) + (["--setting-sources", ""] if "--setting-sources" in flags else [])
     cmd += ["--system-prompt", system] if system else []
     t = _timeout("claude")
     with tempfile.TemporaryDirectory() as tmp:  # neutral cwd: no project CLAUDE.md / settings are picked up
