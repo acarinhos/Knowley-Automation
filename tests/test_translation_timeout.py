@@ -131,7 +131,7 @@ class ReviewFixesTest(unittest.TestCase):
             self._run(failing, cache, env)
         self.assertTrue(cache["llm_done"]["result"])
 
-        def ok(source, sl, langs, manager):
+        def ok(source, sl, langs, manager, compact=None):
             seen.extend(langs)
             return {l: {"question": l} for l in langs}, "P", []
 
