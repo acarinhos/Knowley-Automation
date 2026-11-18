@@ -152,6 +152,13 @@ class GuardTests(unittest.TestCase):
         out, why, _ = self.norm(_tr(question="The capital is the city."), src=src)
         self.assertIsNone(out)
         self.assertIn("marker", why[0])
+        # (a) underscore marker present: genuine ellipsis stays; (b) ellipsis-only source is not a blank
+        out, _, _ = self.norm(_tr(question="空白_____……然后……"), src=src)
+        self.assertEqual(out["question"], "空白_____……然后……")
+        out, _, _ = self.norm(_tr(question="是……还是＿＿＿……"), src=src)
+        self.assertEqual(out["question"], "是_____还是＿＿＿……")  # only the first stand-in run is converted
+        out, why, _ = self.norm(_tr(question="Le pays est la France."), src=dict(SRC, question="首都是……吗？"))
+        self.assertIsNotNone(out)
         self.assertIn("...", self.norm(_tr(question="Wait... what?"))[0]["question"])  # untouched: source has no blank
 
 

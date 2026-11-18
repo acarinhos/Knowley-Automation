@@ -670,7 +670,8 @@ def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]
 
 
 # Same underscore rule as generator.normalize_blank_marker ('_ _ _' too), plus CJK/ellipsis forms models produce.
-_BLANK_RE = re.compile(r"_(?:\s*_){2,}|＿(?:\s*＿){2,}|…{2,}|⋯{2,}")
+_BLANK_RE = re.compile(r"_(?:\s*_){2,}")  # a blank in the SOURCE is only ever an underscore run
+_ALT_BLANK_RE = re.compile(r"＿(?:\s*＿){2,}|…{2,}|⋯{2,}")  # CJK/ellipsis stand-ins, accepted in the TARGET only
 _QUOTE_CHARS = "\"“”„«»「」『』"
 _soft_state = threading.local()  # {lang: (normalized, reasons)} of the translation group running in this thread, else None
 
@@ -723,6 +724,8 @@ def _normalize_translation(
         return fail("explanation empty")  # never substitute the source-language explanation
     if _BLANK_RE.search(source["question"]):  # fill_blank: marker must survive; normalise to the canonical form
         question, count = _BLANK_RE.subn("_____", normalized["question"])
+        if not count:  # stand-in only when no underscore marker exists; genuine ellipses elsewhere are left alone
+            question, count = _ALT_BLANK_RE.subn("_____", normalized["question"], count=1)
         if not count:
             return fail("fill-in-the-blank marker lost")
         normalized["question"] = question
