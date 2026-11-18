@@ -668,8 +668,18 @@ def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]
     return content
 
 
+def _untranslated(text: str, source_text: str) -> bool:
+    """Target text identical to the source text, excluding short / numeric / proper-noun-like strings."""
+    text = text.strip()
+    if len(text) <= 12 or not any(c.isalpha() for c in text) or text.casefold() != source_text.strip().casefold():
+        return False
+    words = text.split()
+    return not (len(words) <= 4 and all(not w[0].isalpha() or w[0].isupper() for w in words))  # "Albert Einstein"
+
+
 def _normalize_translation(
-    content: Mapping[str, Any], source: Mapping[str, Any], why: Optional[list] = None
+    content: Mapping[str, Any], source: Mapping[str, Any], why: Optional[list] = None,
+    lang: Optional[str] = None, source_language: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Clean one language's answer and require every field the source has; None = treat as omitted (reason appended to ``why``)."""
     def fail(reason: str) -> None:
@@ -696,7 +706,18 @@ def _normalize_translation(
             "statement": str(binary["statement"]).strip(),
             "is_true": source["binary_fallback"]["is_true"],
         }
-    normalized["explanation"] = normalized["explanation"] or source["explanation"]
+    if source["explanation"] and not normalized["explanation"]:
+        return fail("explanation empty")  # never substitute the source-language explanation
+    if lang and source_language and re.split(r"[-_]", lang)[0].casefold() != re.split(r"[-_]", source_language)[0].casefold():
+        if _untranslated(normalized["question"], source["question"]):
+            return fail("question identical to source (not translated)")
+        if source["explanation"] and _untranslated(normalized["explanation"], source["explanation"]):
+            return fail("explanation identical to source (not translated)")
+    if re.search(r"_{3,}", source["question"]) and not re.search(r"_{3,}", normalized["question"]):
+        return fail("fill-in-the-blank marker lost")
+    src_opts = [v.casefold() for v in source["options"].values()]
+    if len(set(src_opts)) == 4 and len({v.casefold() for v in normalized["options"].values()}) < 4:
+        return fail("options collapsed to duplicates")
     return normalized
 
 
@@ -772,7 +793,7 @@ def _llm_translate(
             slots = slots or _compact_slots(source)
             content = _expand_compact(content, slots, source)
         why: list = []
-        normalized = _normalize_translation(content, source, why) if isinstance(content, Mapping) else None
+        normalized = _normalize_translation(content, source, why, lang, source_language) if isinstance(content, Mapping) else None
         if normalized is None:
             missing.append(lang)
             logger.info("Translation for %s unusable: %s", lang,
