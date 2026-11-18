@@ -607,7 +607,8 @@ def _warn_if_context_bloat(usage: Dict[str, Any], prompt_chars: int) -> None:
 
 
 def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float,
-                   usage_out: Optional[Dict[str, Any]] = None, effort: Optional[str] = None) -> str:
+                   usage_out: Optional[Dict[str, Any]] = None, effort: Optional[str] = None,
+                   no_thinking: bool = False) -> str:
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
             "--disable-slash-commands", "--output-format", "json"]
@@ -625,9 +626,12 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
         argv += ["--effort", effort.casefold()]  # fewer thinking tokens; skipped silently on CLIs without the flag
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
+    child_env = _claude_child_env()
+    if no_thinking:  # measured: adaptive thinking was ~half of a translation call's output tokens (haiku)
+        child_env.update(MAX_THINKING_TOKENS="0", CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING="1")
     with tempfile.TemporaryDirectory() as tmp:
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                encoding="utf-8", env=_claude_child_env(), cwd=tmp, start_new_session=os.name != "nt")
+                                encoding="utf-8", env=child_env, cwd=tmp, start_new_session=os.name != "nt")
         try:
             out, err = proc.communicate(user_prompt + "\n\nRespond with a single valid JSON object only.", timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -1103,6 +1107,8 @@ class MultiLLMManager:
                      fast: bool = False) -> str:
         effort = (os.getenv("CLAUDE_TRANSLATION_EFFORT", "low") if fast else os.getenv("CLAUDE_GENERATION_EFFORT", "")).strip()
         effort_kw = {"effort": effort} if effort else {}
+        if fast and os.getenv("CLAUDE_TRANSLATION_THINKING", "").strip().casefold() not in {"1", "true", "yes", "on"}:
+            effort_kw["no_thinking"] = True  # translation needs no reasoning; CLAUDE_TRANSLATION_THINKING=1 restores it
         last_error: Optional[Exception] = None
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         for model_name in self.claude_models:

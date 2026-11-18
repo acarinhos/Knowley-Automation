@@ -405,6 +405,21 @@ class ClaudeProviderTests(unittest.TestCase):
                 manager._call_claude("s", "u", fast=fast)
             self.assertEqual(run.call_args.kwargs.get("effort"), expected, (fast, env))
 
+    def test_translation_calls_disable_thinking_via_child_env(self):
+        manager = self.manager("claude", True)
+        for fast, env, expected in ((True, {}, True), (True, {"CLAUDE_TRANSLATION_THINKING": "1"}, False), (False, {}, False)):
+            with patch.dict(os.environ, env), patch.object(lm, "run_claude_cli", return_value='{"a": 1}') as run:
+                manager._call_claude("s", "u", fast=fast)
+            self.assertEqual(bool(run.call_args.kwargs.get("no_thinking")), expected, (fast, env))
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ('{"a": 1}', "")
+        for flag in (True, False):
+            with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc) as popen,                  patch.object(lm, "_claude_isolation_flags", return_value=lm._ISOLATION_FLAGS):
+                lm.run_claude_cli("", "u", "haiku", 5, no_thinking=flag)
+            child_env = popen.call_args.kwargs["env"]
+            self.assertEqual(child_env.get("MAX_THINKING_TOKENS"), "0" if flag else None)
+            self.assertEqual(child_env.get("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING"), "1" if flag else None)
+
     def test_context_bloat_warns_once(self):
         lm._claude_context_warned = False
         self.addCleanup(setattr, lm, "_claude_context_warned", False)
