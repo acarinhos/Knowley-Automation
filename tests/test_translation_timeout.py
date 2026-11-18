@@ -92,7 +92,7 @@ class PartialResultTest(unittest.TestCase):
     def test_finished_batches_survive_failed_sibling_and_are_not_redone(self):
         calls = []
 
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             calls.append(list(langs))
             if "l07" in langs and not getattr(fake, "healed", False):
                 raise AllProvidersCoolingDown(5, "cooling", retryable=True)
@@ -140,7 +140,7 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual(len(seen), 14)  # nothing reused from the other question
 
     def test_sequential_branch_keeps_finished_groups(self):
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             if "l07" in langs:
                 raise AllProvidersCoolingDown(5, "c")
             return {l: {"question": l} for l in langs}, "P", []
@@ -151,7 +151,7 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertEqual(set(cache["llm_done"]["result"]), {f"l{i:02d}" for i in range(7)})
 
     def test_incomplete_path_keeps_finished_groups(self):
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             miss = [l for l in langs if l == "l09"]
             return {l: {"question": l} for l in langs if l not in miss}, "P", miss
 
@@ -162,7 +162,7 @@ class ReviewFixesTest(unittest.TestCase):
         self.assertIn("l00", cache["llm_done"]["result"])
 
     def test_multi_failure_raises_shortest_retry_after(self):
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             if "l00" in langs:
                 raise AllProvidersCoolingDown(30, "slow")
             raise AllProvidersCoolingDown(4, "soon")
@@ -173,7 +173,7 @@ class ReviewFixesTest(unittest.TestCase):
             self.assertEqual(ctx.exception.retry_after, 4)
 
     def test_keyboard_interrupt_propagates(self):
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             raise KeyboardInterrupt()
 
         for workers in ("2", "1"):

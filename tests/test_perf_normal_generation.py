@@ -17,7 +17,7 @@ LANGS = ["en"] + [f"l{i:02d}" for i in range(25)]
 
 
 def _fake_translate(seen, fail_on=None):
-    def fake(source, source_language, langs, manager):
+    def fake(source, source_language, langs, manager, compact=None):
         seen.append(list(langs))
         if fail_on and fail_on(langs):
             raise ValueError("Unterminated JSON string (truncated)")
@@ -38,7 +38,7 @@ class TranslationBatchingTests(unittest.TestCase):
     def test_default_batch_size_7_and_deterministic_order(self):
         seen = []
 
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             # Earlier batches are slower, so completion order != language order.
             time.sleep(0.05 if langs[0] == "l00" else 0.0)
             seen.append(list(langs))
@@ -53,7 +53,7 @@ class TranslationBatchingTests(unittest.TestCase):
         active = {"now": 0, "max": 0}
         lock = threading.Lock()
 
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             with lock:
                 active["now"] += 1
                 active["max"] = max(active["max"], active["now"])
@@ -148,7 +148,7 @@ class SourceReuseTests(unittest.TestCase):
             azure_calls.append(list(langs))
             return {"l1": {"question": "az"}}, ["l2"], "partial"
 
-        def fake_llm(source, source_language, langs, manager):
+        def fake_llm(source, source_language, langs, manager, compact=None):
             llm_calls.append(list(langs))
             if len(llm_calls) == 1:
                 raise ValueError("boom")
@@ -253,7 +253,7 @@ class TranslationIncompleteTests(unittest.TestCase):
     def test_error_reports_missing_languages_from_all_batches(self):
         from core.translation_service import TranslationIncompleteError
 
-        def fake(source, sl, langs, manager):
+        def fake(source, sl, langs, manager, compact=None):
             miss = [l for l in langs if l in ("l00", "l09")]  # first and second batch
             return {l: {"question": l} for l in langs if l not in miss}, "P", miss
 
