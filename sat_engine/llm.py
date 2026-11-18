@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import collections
 import functools
+import glob
 import json
 import logging
 import os
@@ -162,10 +163,12 @@ def claude_cmd() -> str | None:
     c = get_env("SAT_CLAUDE_CMD") or shutil.which("claude")
     if c:
         return c
-    root = os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")
+    roots = [os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")]
+    roots += glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code"))
     found = []
-    for d, _, fs in os.walk(root):
-        found += [os.path.join(d, f) for f in fs if f in ("claude.exe", "claude")]
+    for root in roots:
+        for d, _, fs in os.walk(root):
+            found += [os.path.join(d, f) for f in fs if f in ("claude.exe", "claude")]
     return max(found, key=os.path.getmtime) if found else None
 
 
@@ -197,16 +200,24 @@ def _claude_env() -> dict:
             if (k.upper() in _ENV_KEEP or k.upper().startswith("CLAUDE_CODE_OAUTH")) and not k.upper().endswith("_API_KEY")}
 
 
-@functools.lru_cache(maxsize=None)
+_FLAGS_CACHE: dict = {}
+
+
 def _claude_flags(cmd: str) -> tuple:
-    """Isolation flags this CLI build advertises in --help (never runs a prompt)."""
-    want = ("--strict-mcp-config", "--setting-sources")
+    """Isolation flags this CLI build advertises in --help (never runs a prompt); a failed probe is not cached."""
+    if cmd in _FLAGS_CACHE:
+        return _FLAGS_CACHE[cmd]
+    want = ("--safe-mode", "--strict-mcp-config", "--setting-sources")
     try:
         with tempfile.TemporaryDirectory() as tmp:
             h = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30, env=_claude_env(), cwd=tmp).stdout
     except Exception:  # noqa: BLE001
         return ()
-    return tuple(f for f in want if f in h)
+    if not (h or "").strip():
+        return ()
+    flags = tuple(f for f in want if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", h))
+    _FLAGS_CACHE[cmd] = flags
+    return flags
 
 
 def _kill_tree(p) -> None:
@@ -228,7 +239,7 @@ def _call_claude(prompt, system, images, json_mode):
     flags = _claude_flags(exe)
     cmd = [exe, "-p", "--model", model_for("claude"), "--tools", "", "--no-session-persistence",
            "--disable-slash-commands", "--output-format", "text"]
-    cmd += (["--strict-mcp-config"] if "--strict-mcp-config" in flags else []) + (["--setting-sources", ""] if "--setting-sources" in flags else [])
+    cmd += (["--safe-mode"] if "--safe-mode" in flags else []) + (["--strict-mcp-config"] if "--strict-mcp-config" in flags else []) + (["--setting-sources", ""] if "--setting-sources" in flags else [])
     cmd += ["--system-prompt", system] if system else []
     t = _timeout("claude")
     with tempfile.TemporaryDirectory() as tmp:  # neutral cwd: no project CLAUDE.md / settings are picked up

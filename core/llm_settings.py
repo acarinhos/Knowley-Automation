@@ -95,9 +95,15 @@ def load_models(path: Path = SETTINGS_FILE) -> Dict[str, List[str]]:
     providers = load_selection(path)
     try:
         stored = json.loads(path.read_text(encoding="utf-8")).get("models") or {}
-        return validate_models({k: v for k, v in stored.items() if k in providers}, providers)
     except (OSError, ValueError, AttributeError, TypeError):
-        return validate_models(None, providers)
+        stored = {}
+    result: Dict[str, List[str]] = {}
+    for provider in providers:  # a stale list for one provider resets only that provider
+        try:
+            result.update(validate_models({provider: stored[provider]} if provider in stored else None, [provider]))
+        except (ValueError, TypeError):
+            result.update(validate_models(None, [provider]))
+    return result
 
 
 def save_selection(selection: Iterable[str], path: Path = SETTINGS_FILE,

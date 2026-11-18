@@ -6,6 +6,7 @@ import json
 import random
 import logging
 import functools
+import glob
 import os
 import shutil
 import subprocess
@@ -35,6 +36,29 @@ logger = logging.getLogger("LLMManager")
 # SDK'nin başarılı her HTTP isteğini terminale yazması panel logunu gereksiz
 # kalabalıklaştırıyor. Hatalar ve uyarılar görünmeye devam eder.
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _loads_json_loose(raw: str) -> Any:
+    """Lenient parse of ONE top-level JSON object, for every provider: BOM, code fences (any case, anywhere),
+    prose before the first '{', trailing commas, stray closing braces and trailing prose. Rejects truncation
+    (never falls back to an inner object), top-level arrays and a second JSON value right after the first."""
+    clean = raw.lstrip("\ufeff").strip()
+    fenced = re.search(r"```[A-Za-z]*[ \t]*\r?\n?(.*?)(?:```|\Z)", clean, re.S)
+    if fenced:
+        clean = fenced.group(1).strip()
+    start = clean.find("{")
+    if start < 0 or clean.startswith("["):
+        raise json.JSONDecodeError("JSON nesnesi bekleniyordu", clean, 0)
+    payload = clean[start:]
+    decoder = json.JSONDecoder()
+    try:
+        data, end = decoder.raw_decode(payload)
+    except json.JSONDecodeError:
+        payload = _remove_trailing_json_commas(payload)
+        data, end = decoder.raw_decode(payload)  # still invalid -> JSONDecodeError
+    if payload[end:].lstrip(" \t\r\n}`,").startswith(("{", "[")):
+        raise json.JSONDecodeError("JSON nesnesinden sonra ikinci değer var", clean, start + end)
+    return data
 
 
 def _remove_trailing_json_commas(source: str) -> str:
@@ -96,6 +120,43 @@ class AllProvidersCoolingDown(RuntimeError):
         )
 
 
+_BILLING_MARKERS = (
+    "prepayment credits are depleted", "credits are depleted", "insufficient credits", "insufficient_credits",
+    "payment required", "credit balance is too low",
+)
+
+
+def _is_billing_error(error: Optional[BaseException]) -> bool:
+    """Billing failure = HTTP 402, or an explicit depleted-credit phrase on a 402/403/status-less error.
+
+    Never from a billing URL or word in a 413/429/400/503 body (Groq's "Upgrade to Dev Tier ... /settings/billing").
+    """
+    for _ in range(6):
+        if error is None:
+            return False
+        if getattr(error, "billing_failure", None) is not None:
+            return bool(error.billing_failure)
+        status = getattr(error, "status_code", None)
+        if status is None:
+            status = getattr(error, "code", None)
+        if status is None:
+            status = getattr(getattr(error, "response", None), "status_code", None)
+        text = str(error).casefold()
+        if status == 402:
+            return True
+        if status is None and re.match(r"\s*(?:error code:\s*|http\s*)?402\b", text):
+            return True
+        if status in (None, 402, 403) and any(marker in text for marker in _BILLING_MARKERS):
+            return True
+        error = getattr(error, "original_error", None) or error.__cause__
+    return False
+
+
+def billing_disabled_reason(provider: str) -> str:
+    where = "AI Studio'dan" if provider == "gemini" else "sağlayıcı panelinden"
+    return f"fatura/kredi tükendi (HTTP 402) — {where} kredi yükleyin"
+
+
 class ProviderCallError(RuntimeError):
     """Sanitized provider failure that retains retry and HTTP status metadata."""
 
@@ -107,7 +168,7 @@ class ProviderCallError(RuntimeError):
         if status is None:
             status = getattr(self.response, "status_code", None)
         if status is None:
-            match = re.search(r"\b(401|403|408|413|425|429|500|502|503|504)\b", str(original))
+            match = re.search(r"\b(401|402|403|408|413|425|429|500|502|503|504)\b", str(original))
             status = int(match.group(1)) if match else None
         self.status_code = status
         text = str(original).casefold()
@@ -128,14 +189,17 @@ class ProviderCallError(RuntimeError):
                         1,
                         int(sum(float(value) * {"h": 3600, "m": 60, "s": 1}[unit] for value, unit in duration_parts)),
                     )
-        self.quota_limited = status == 429 or "resource_exhausted" in text or "quota" in text
+        self.billing_failure = _is_billing_error(original)
+        if self.billing_failure:
+            status = self.status_code = 402
+        self.quota_limited = not self.billing_failure and (status == 429 or "resource_exhausted" in text or "quota" in text)
         # Per-minute limits (e.g. Groq TPM, "try again in 17s") are short cooldowns, never daily exhaustion.
         short_window = bool(
             re.search(r"\b(?:tpm|rpm)\b|perminute|(?:/|\bper\b)\s*(?:minute|second)\b|try again in \d+(?:\.\d+)?s\b", text)
         )
         # Genuine daily/monthly markers win over the short-window veto.
         self.quota_exhausted = (
-            status == 429
+            status == 429 and not self.billing_failure
             and bool(re.search(r"\b(?:per day|per month|daily|monthly|rpd|tpd)\b|perday|permonth|(?:/|\bper\b)\s*(?:day|month)\b", text))
         )
         if self.retry_after is None and status == 429:
@@ -146,7 +210,7 @@ class ProviderCallError(RuntimeError):
         self.short_window = status == 429 and not self.quota_exhausted and (
             short_window or (self.retry_after is not None and self.retry_after <= 120)
         )
-        self.retryable = (
+        self.retryable = not self.billing_failure and (
             self.quota_limited
             or status in (408, 425, 500, 502, 503, 504)
             or isinstance(original, requests.Timeout)
@@ -300,13 +364,15 @@ class _GeminiQuotaGuard:
             self._save()
             return "", max(1, min(waits) if waits else 60)
 
-    def fail(self, model: str, error: Exception) -> int:
+    def fail(self, model: str, error: Exception, timeout_cooldown: Optional[int] = None) -> int:
         text = str(error).lower()
         status = getattr(error, "status_code", None)
         if status is None:
             status = getattr(getattr(error, "response", None), "status_code", None)
         retry_match = re.search(r"(?:retry(?:-|_|\s+after|\s+in)?|retrydelay)\D{0,24}(\d+(?:\.\d+)?)", text)
-        if retry_match:
+        if timeout_cooldown is not None and _is_timeout_error(error):
+            delay = timeout_cooldown  # bounded translation call timed out: short transient cooldown
+        elif retry_match:
             delay = max(2, min(86_400, int(float(retry_match.group(1))) + 1))
         elif status == 429 or "429" in text or "resource_exhausted" in text or "quota" in text:
             if any(marker in text for marker in ("perday", "per_day", "requests_per_day", "per day", "daily limit")):
@@ -362,6 +428,24 @@ def _float_env(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
+def _caused_by_timeout(error: Optional[BaseException]) -> bool:
+    """Timeout by real exception type/cause chain (or an explicit flag), never by wrapper message text."""
+    for _ in range(6):
+        if error is None:
+            return False
+        if getattr(error, "timed_out", False):
+            return True
+        if not isinstance(error, (AllProvidersCoolingDown, ProviderCallError)) and _is_timeout_error(error):
+            return True
+        error = getattr(error, "original_error", None) or error.__cause__
+    return False
+
+
+def _translation_gemini_timeout() -> float:
+    """Env TRANSLATION_GEMINI_TIMEOUT_SECONDS (default 15), floored at 10s: Gemini rejects shorter deadlines."""
+    return max(10.0, _float_env("TRANSLATION_GEMINI_TIMEOUT_SECONDS", 15.0))
+
+
 def _is_timeout_error(error: Exception) -> bool:
     """True for client/server deadline errors; the remaining models of that provider are skipped."""
     text = str(error).casefold()
@@ -380,14 +464,66 @@ _CLAUDE_ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "C
                     "HOMEPATH", "USERNAME", "USERDOMAIN", "TEMP", "TMP", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "TERM"}
 
 
+def _valid_claude_model(name: str) -> bool:
+    ok = bool(re.match(r"^[A-Za-z0-9][\w.\-:/]*$", name))
+    if not ok:
+        logger.warning("CLAUDE_MODELS içinde geçersiz model adı yok sayıldı: %r", name)
+    return ok
+
+
 def claude_cmd() -> Optional[str]:
     """Claude Code CLI: CLAUDE_CLI_CMD, PATH, else the newest desktop-app install under APPDATA/Claude/claude-code."""
-    found_cmd = os.getenv("CLAUDE_CLI_CMD") or shutil.which("claude")
-    if found_cmd:
-        return found_cmd
-    root = os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")
-    found = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs if f in ("claude.exe", "claude")]
+    return os.getenv("CLAUDE_CLI_CMD") or shutil.which("claude") or _discover_claude()
+
+
+@functools.lru_cache(maxsize=None)
+def _discover_claude() -> Optional[str]:
+    # Trust assumption: these dirs are user-writable and the newest mtime wins; anyone who can write there can already run code as the user.
+    roots = [os.path.join(os.environ.get("APPDATA", ""), "Claude", "claude-code")]
+    roots += glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Claude-Data", "*", "claude-code"))
+    found = [os.path.join(d, f) for root in roots for d, _, fs in os.walk(root) for f in fs if f in ("claude.exe", "claude")]
     return max(found, key=os.path.getmtime) if found else None
+
+
+_CLAUDE_LOGIN_REASON = "Claude CLI'ye giriş yapılmamış — terminalde `claude auth login` çalıştırın"
+_CLAUDE_LOGIN_RE = re.compile(
+    r"^\s*(?:error:\s*)?(?:not logged in\b|invalid api key\b[^\n]*/login)[^\n]*$", re.I | re.M)
+_CLAUDE_LIMIT_RE = re.compile(  # real forms: "You've hit your 5-hour limit · resets 7:40pm", "... your limit · resets 3pm"
+    r"^\s*(?:error:\s*)?(?:claude (?:ai )?)?(?:usage limit reached|you'?ve hit your (?:[\w-]+ )?limit"
+    r"|[\w-]+ limit reached|rate limit (?:reached|exceeded))[^\n]*$", re.I | re.M)
+
+
+def _classify_claude_output(text: str, whole: bool = False) -> Optional[str]:
+    """Reason for the CLI's OWN error lines (line-anchored); whole=True (exit 0) requires the entire text to be one such line."""
+    if whole and ("\n" in text.strip() or len(text) > 300):
+        return None
+    if _CLAUDE_LOGIN_RE.search(text):
+        return _CLAUDE_LOGIN_REASON
+    if _CLAUDE_LIMIT_RE.search(text):
+        reset = re.search(r"resets?(?: at)?\s+([^.\n(]{1,30})", text, re.I)
+        return "Claude abonelik kullanım limiti doldu" + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
+    return None
+
+
+class ClaudeSlotTimeout(TimeoutError):
+    """Waited too long for a free CLI slot: local congestion, not a slow Claude."""
+
+
+class ClaudeCLIError(RuntimeError):
+    def __init__(self, message: str, reason: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+def claude_failure_reason(error: Optional[BaseException]) -> Optional[str]:
+    """Turkish disable reason carried by a ClaudeCLIError (login/usage limit), else None (generic failure)."""
+    for _ in range(4):
+        if error is None:
+            return None
+        if isinstance(error, ClaudeCLIError):
+            return error.reason
+        error = getattr(error, "original_error", None) or error.__cause__
+    return None
 
 
 def _claude_child_env() -> Dict[str, str]:
@@ -427,10 +563,66 @@ def _kill_process_tree(proc: Any) -> None:
         pass
 
 
-def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float) -> str:
+_ISOLATION_CACHE: Dict[str, tuple] = {}
+_PROBE_LOCK = threading.Lock()  # one --help probe at a time; also guards _isolation_warned
+_ISOLATION_FLAGS = ("--safe-mode", "--strict-mcp-config")
+_PROBED_FLAGS = _ISOLATION_FLAGS + ("--effort",)
+_EFFORT_LEVELS = {"low", "medium", "high", "xhigh", "max"}
+
+
+def _claude_isolation_flags(cmd: str) -> Optional[tuple]:
+    """Flags (exact tokens) this CLI lists in --help; None when the probe FAILED (never cached, retried next call).
+    Without them every call loaded ~460k tokens of user context."""
+    with _PROBE_LOCK:
+        if cmd in _ISOLATION_CACHE:
+            return _ISOLATION_CACHE[cmd]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                help_text = subprocess.run([cmd, "--help"], capture_output=True, text=True, timeout=30,
+                                           env=_claude_child_env(), cwd=tmp).stdout or ""
+        except Exception:
+            return None
+        if not help_text.strip():
+            return None
+        flags = tuple(f for f in _PROBED_FLAGS if re.search(rf"(?<![\w-]){re.escape(f)}(?![\w-])", help_text))
+        _ISOLATION_CACHE[cmd] = flags
+        return flags
+
+
+_ISOLATION_MISSING_REASON = ("Claude CLI --safe-mode/--strict-mcp-config bayraklarını desteklemiyor (veya sürüm sorgulanamadı); "
+                             "her çağrı yüzbinlerce token bağlam yükler. CLI'yi güncelleyin ya da CLAUDE_REQUIRE_ISOLATION=0 ile kapatın")
+_isolation_warned = False
+
+
+_claude_context_warned = False
+
+
+def _warn_if_context_bloat(usage: Dict[str, Any], prompt_chars: int) -> None:
+    global _claude_context_warned
+    if not _claude_context_warned and usage.get("input_tokens", 0) > prompt_chars // 3 + 50_000:
+        _claude_context_warned = True
+        logger.warning("Claude CLI çağrısı beklenenden çok fazla girdi bağlamı yüklüyor (%d token); abonelik kotası hızla "
+                       "tükenebilir. CLI'nin --safe-mode/--strict-mcp-config desteğini ve MCP/eklenti ayarlarını kontrol edin.",
+                       usage["input_tokens"])
+
+
+def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float,
+                   usage_out: Optional[Dict[str, Any]] = None, effort: Optional[str] = None) -> str:
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
-            "--disable-slash-commands", "--output-format", "text"]
+            "--disable-slash-commands", "--output-format", "json"]
+    flags = _claude_isolation_flags(argv[0])
+    if flags is None or not all(f in flags for f in _ISOLATION_FLAGS):
+        if os.getenv("CLAUDE_REQUIRE_ISOLATION", "1").strip().casefold() not in {"0", "false", "no", "off"}:
+            raise ClaudeCLIError("claude CLI isolation flags missing", _ISOLATION_MISSING_REASON)
+        global _isolation_warned
+        with _PROBE_LOCK:
+            first_warning, _isolation_warned = not _isolation_warned, True
+        if first_warning:
+            logger.warning("Claude CLI izolasyon bayrakları yok: %s", _ISOLATION_MISSING_REASON)
+    argv += [f for f in (flags or ()) if f in _ISOLATION_FLAGS]
+    if effort and effort.casefold() in _EFFORT_LEVELS and "--effort" in (flags or ()):
+        argv += ["--effort", effort.casefold()]  # fewer thinking tokens; skipped silently on CLIs without the flag
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
     with tempfile.TemporaryDirectory() as tmp:
@@ -442,8 +634,42 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             _kill_process_tree(proc)
             proc.communicate()
             raise TimeoutError(f"claude CLI timed out after {timeout:.0f}s") from None
-    if proc.returncode or not (out or "").strip():
-        raise RuntimeError(f"claude CLI exit {proc.returncode}: {(err or out or '').strip()[:150]}")
+    text = (out or "").strip()
+    try:  # --output-format json wraps the answer with stop_reason/usage; plain text is accepted too
+        wrapper = json.loads(text)
+    except ValueError:
+        wrapper = None
+    if isinstance(wrapper, dict) and (wrapper.get("type") == "result" or "session_id" in wrapper):
+        text = str(wrapper.get("result") or "").strip()
+        usage = wrapper.get("usage") or {}
+        if usage_out is not None:
+            usage_out.update(
+                input_tokens=sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
+                output_tokens=int(usage.get("output_tokens") or 0),
+                cost_usd=float(wrapper.get("total_cost_usd") or 0.0),
+                stop_reason=wrapper.get("stop_reason"),
+            )
+        if usage_out:
+            _warn_if_context_bloat(usage_out, len(system_prompt) + len(user_prompt))
+        out = text
+        is_error = bool(wrapper.get("is_error")) or (wrapper.get("subtype") or "success") != "success"
+        if is_error and not text:
+            text = str(wrapper.get("subtype") or "error")
+    else:
+        is_error = False
+    failed = bool(proc.returncode) or is_error
+    if failed:
+        reason = _classify_claude_output(f"{err or ''}\n{text}")
+    elif text:  # exit 0: only a single-line CLI-style error that is NOT a JSON answer counts
+        try:
+            json.loads(text)
+            reason = None
+        except ValueError:
+            reason = _classify_claude_output(text, whole=True)
+    else:
+        reason = None
+    if failed or not text or reason:
+        raise ClaudeCLIError(f"claude CLI exit {proc.returncode}: {(err or text or '').strip()[:150]}", reason)
     return out
 
 
@@ -462,13 +688,15 @@ class MultiLLMManager:
         "openai/gpt-oss-20b",
         "qwen/qwen3.8-27b",
     ]  # qwen3.6-27b removed: Groq answers 404 model_not_found
-    COHERE_MODELS = ["command-a-03-2025", "command-r-08-2024", "command-r7b-12-2024"]
-    # 20B modeli NVIDIA katalog/probe çağrısında yaygın ve hızlı erişilebilir;
-    # büyük model yalnızca fallback olarak denenir.
-    NVIDIA_MODELS = ["openai/gpt-oss-20b"]  # gpt-oss-120b removed: NVIDIA answers 410 Gone
+    # Live bench (production-size prompts): r7b 11s gen / 15s translation, r-08 ~35s, command-a times out (>90s).
+    COHERE_MODELS = ["command-r7b-12-2024", "command-r-08-2024", "command-a-03-2025"]
+    # Live bench (production-size prompts): bolt-e4b ~11s gen / ~15s translation (occasional invalid JSON);
+    # minimax-m3.1-flash valid but 28-47s. gpt-oss-20b times out even on tiny pings; riva-translate is a
+    # translation-only model (400 on generation, echoes the prompt on translation). gpt-oss-120b: 410 Gone.
+    NVIDIA_MODELS = ["nvidia/nemotron-3.5-bolt-e4b", "minimaxai/minimax-m3.1-flash"]
     NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-    CLAUDE_MODELS = ["sonnet", "haiku", "opus"]
-    _claude_slots = threading.Semaphore(3)  # at most 3 concurrent CLI processes
+    CLAUDE_MODELS = ["haiku", "sonnet", "opus"]  # haiku first: cheapest subscription usage
+    _claude_slots = threading.Semaphore(max(1, _int_env("CLAUDE_MAX_CONCURRENT", 6) or 6))  # concurrent CLI processes
 
     def __init__(self):
         self.providers: List[str] = []
@@ -481,6 +709,7 @@ class MultiLLMManager:
         self._provider_cooldown_quota: Dict[str, bool] = {}
         self._provider_429_count: Dict[str, int] = {}
         self._provider_disabled_reason: Dict[str, str] = {}
+        self._primary_timeouts = 0
         self.usage: Dict[str, Dict[str, Any]] = {}
         self.last_call: Dict[str, Any] = {}
 
@@ -494,13 +723,23 @@ class MultiLLMManager:
         self.groq_models = _csv_env("GROQ_MODELS", self.GROQ_MODELS)
         self.cohere_models = _csv_env("COHERE_MODELS", self.COHERE_MODELS)
         self.nvidia_models = _csv_env("NVIDIA_MODELS", self.NVIDIA_MODELS)
-        self.claude_models = _csv_env("CLAUDE_MODELS", self.CLAUDE_MODELS)
+        self.claude_models = [m for m in _csv_env("CLAUDE_MODELS", self.CLAUDE_MODELS) if _valid_claude_model(m)]
+        if not self.claude_models:
+            self.claude_models = list(self.CLAUDE_MODELS)
         raw_provider_allowlist = os.getenv("LLM_ALLOWED_PROVIDERS")
         allowed_providers = (
             {provider.strip().casefold() for provider in raw_provider_allowlist.split(",") if provider.strip()}
             if raw_provider_allowlist is not None
             else {"gemini", "groq", "cohere", "nvidia"}
         )
+        self.primary_provider = os.getenv("LLM_PRIMARY_PROVIDER", "").strip().casefold()
+        self._primary_excluded = False
+        if self.primary_provider == "claude":
+            if not raw_provider_allowlist or "claude" in allowed_providers:
+                allowed_providers.add("claude")  # primary implies enabled, but never overrides an explicit exclusion
+            else:
+                self._primary_excluded = True
+                logger.warning("LLM_PRIMARY_PROVIDER=claude ama LLM_ALLOWED_PROVIDERS/seçim claude'u dışlıyor; claude kullanılmayacak.")
         if raw_provider_allowlist is None:
             logger.info(
                 "LLM_ALLOWED_PROVIDERS ayarlı değil; anahtarı bulunan sağlayıcılar yedek sırasıyla etkin."
@@ -551,6 +790,9 @@ class MultiLLMManager:
         # Claude CLI only when explicitly listed in LLM_ALLOWED_PROVIDERS (never in the default set) and logged in.
         if "claude" in allowed_providers and claude_ready():
             self.providers.append("claude")
+        if self.primary_provider and self.primary_provider not in self.providers and not self._primary_excluded:
+            logger.warning("LLM_PRIMARY_PROVIDER=%s ama sağlayıcı hazır değil (claude için CLI kurulu ve giriş yapılmış olmalı); "
+                           "diğer sağlayıcılarla devam ediliyor.", self.primary_provider)
 
         if not self.providers:
             if allowed_providers is not None:
@@ -693,7 +935,8 @@ class MultiLLMManager:
                         {"role": "user", "content": f"{user_prompt}\n\nNOT: Yalnızca ham JSON nesnesi döndür."},
                     ],
                     response_format={"type": "json_object"},
-                    max_tokens=max_output_tokens or 4096,
+                    # command-r/r7b reject max_tokens > 4096 with HTTP 400 (7-language translation asks for ~4900).
+                    max_tokens=min(max_output_tokens or 4096, 8192 if model_name.lower().startswith("command-a") else 4096),
                     temperature=0.7,
                     # Fast mode: one bounded attempt instead of SDK retries x default timeout.
                     **({"request_options": {"timeout_in_seconds": request_timeout, "max_retries": 0}} if request_timeout else {}),
@@ -706,6 +949,9 @@ class MultiLLMManager:
                     getattr(tokens, "input_tokens", 0) if tokens else 0,
                     getattr(tokens, "output_tokens", 0) if tokens else 0,
                 )
+                if str(getattr(response, "finish_reason", "")).upper() == "MAX_TOKENS":
+                    # Truncated JSON is a failure for this model; the loop moves on (command-a allows 8192).
+                    raise ValueError(f"{model_name} output truncated at max_tokens")
                 return response.message.content[0].text
             except Exception as exc:
                 last_error = exc
@@ -732,6 +978,7 @@ class MultiLLMManager:
         system_prompt: str,
         user_prompt: str,
         response_schema: Optional[Dict[str, Any]] = None,
+        request_timeout: Optional[float] = None,
     ) -> str:
         last_error: Optional[Exception] = None
         attempted: set[str] = set()
@@ -778,6 +1025,8 @@ class MultiLLMManager:
                 }
                 if response_schema:
                     config["response_schema"] = response_schema
+                if request_timeout:  # translation (fast) calls only; generation keeps the client-wide GEMINI_TIMEOUT_MS
+                    config["http_options"] = types.HttpOptions(timeout=int(request_timeout * 1000))
                 response = self.gemini_client.models.generate_content(
                     model=model_name,
                     contents=user_prompt,
@@ -795,11 +1044,16 @@ class MultiLLMManager:
                 return response.text or "{}"
             except Exception as exc:
                 last_error = exc
+                if _is_billing_error(exc):  # credits depleted: no local cooldown, no other-model retry
+                    raise ProviderCallError("Gemini", exc) from exc
                 status = getattr(exc, "status_code", None)
                 if status is None:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
                 if self.gemini_quota_guard:
-                    delay = self.gemini_quota_guard.fail(model_name, exc)
+                    delay = self.gemini_quota_guard.fail(
+                        model_name, exc,
+                        timeout_cooldown=int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0)) if request_timeout else None,
+                    )
                     quota_waits.append(delay)
                     text = str(exc).lower()
                     is_quota_error = (
@@ -832,29 +1086,66 @@ class MultiLLMManager:
             local_quota_block or api_errors_are_quota or api_errors_are_retryable
         ):
             wait_seconds = min(quota_waits)
-            raise AllProvidersCoolingDown(
+            cooling = AllProvidersCoolingDown(
                 wait_seconds,
                 f"Gemini free-tier model quotas/cooldowns are active; next check in {wait_seconds}s. "
                 f"Last API error: {last_error}",
                 quota_limited=local_quota_block or api_errors_are_quota,
                 retryable=local_quota_block or api_errors_are_retryable,
             )
+            cooling.timed_out = last_error is not None and _is_timeout_error(last_error)
+            raise cooling
         if last_error:
             raise ProviderCallError("Gemini", last_error) from last_error
         raise RuntimeError("Gemini modellerinin hiçbirine erişilemedi.")
 
-    def _call_claude(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
+    def _call_claude(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None,
+                     fast: bool = False) -> str:
+        effort = (os.getenv("CLAUDE_TRANSLATION_EFFORT", "low") if fast else os.getenv("CLAUDE_GENERATION_EFFORT", "")).strip()
+        effort_kw = {"effort": effort} if effort else {}
         last_error: Optional[Exception] = None
-        timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 60.0)
+        timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         for model_name in self.claude_models:
             try:
-                with self._claude_slots:
-                    raw = run_claude_cli(system_prompt, user_prompt, model_name, timeout)
-                self._record_success("claude", model_name)
+                for attempt in (0, 1):  # an unparsable answer is retried once on the same provider
+                    started = time.monotonic()
+                    if not self._claude_slots.acquire(timeout=timeout):
+                        raise ClaudeSlotTimeout(f"claude CLI slot wait timed out after {timeout:.0f}s")
+                    slot_wait = time.monotonic() - started
+                    usage: Dict[str, Any] = {}
+                    try:  # the slot wait counts against the same budget
+                        raw = run_claude_cli(system_prompt, user_prompt, model_name,
+                                             max(1.0, timeout - (time.monotonic() - started)), usage, **effort_kw)
+                    finally:
+                        self._claude_slots.release()
+                    try:
+                        _loads_json_loose(raw)
+                        parsed = True
+                    except json.JSONDecodeError:
+                        parsed = False
+                    with self._lock:  # real consumption is counted either way
+                        state = self.usage["claude"]
+                        state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + float(usage.get("cost_usd") or 0), 6)
+                    if parsed:
+                        self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+                    else:
+                        with self._lock:
+                            state["input_tokens"] = int(state.get("input_tokens", 0)) + int(usage.get("input_tokens") or 0)
+                            state["output_tokens"] = int(state.get("output_tokens", 0)) + int(usage.get("output_tokens") or 0)
+                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s parse_ok=%s deneme=%d",
+                                model_name, time.monotonic() - started, slot_wait, usage.get("input_tokens"),
+                                usage.get("output_tokens"), parsed, attempt + 1)
+                    if parsed:
+                        break
+                    if usage.get("stop_reason") == "max_tokens":
+                        truncated = ClaudeCLIError("claude yanıtı max_tokens nedeniyle kesildi")
+                        truncated.truncated = True
+                        raise truncated
+                    logger.info("CLAUDE yanıtı JSON olarak çözülemedi (deneme %d); aynı sağlayıcıyla yeniden deneniyor.", attempt + 1)
                 return raw
             except Exception as exc:
                 last_error = exc
-                if _is_timeout_error(exc):
+                if _is_timeout_error(exc) or getattr(exc, "truncated", False):
                     break
         if last_error:
             raise ProviderCallError("Claude", last_error) from last_error
@@ -955,7 +1246,7 @@ class MultiLLMManager:
                 index, provider = item
                 disabled = provider in self._provider_disabled_reason
                 cooling = float(self._provider_cooldown_until.get(provider, 0.0)) > now
-                return (disabled, cooling, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
+                return (disabled, cooling, provider != self.primary_provider, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
             return [provider for _i, provider in sorted(enumerate(self.providers), key=rank)]
 
     def generate_trivia(
@@ -983,6 +1274,7 @@ class MultiLLMManager:
                     if any(o == "timeout" and now_m - t <= self.HEALTH_WINDOW_SECONDS
                            for t, _l, o in self._provider_health.get(p, ()))
                 }
+            slow.discard(self.primary_provider)  # one slow call must not demote the primary
             if slow:  # demote, never drop: a slow provider is still better than none
                 ordered_providers = [p for p in ordered_providers if p not in slow] + [
                     p for p in ordered_providers if p in slow
@@ -1008,20 +1300,14 @@ class MultiLLMManager:
                     extra = {"request_timeout": _float_env("FAST_CALL_TIMEOUT_SECONDS", 20.0)} if fast else {}
                     raw = call(system_prompt, user_prompt, **token_kwargs, **extra)
                 elif provider == "claude":
-                    raw = self._call_claude(system_prompt, user_prompt, **token_kwargs)
+                    raw = self._call_claude(system_prompt, user_prompt, fast=fast, **token_kwargs)
                 else:
-                    raw = self._call_gemini(system_prompt, user_prompt, response_schema)
-                clean = raw.strip()
-                if clean.startswith("```"):
-                    clean = clean.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-                try:
-                    data = json.loads(clean)
-                except json.JSONDecodeError:
-                    repaired = _remove_trailing_json_commas(clean)
-                    if repaired == clean:
-                        raise
-                    data = json.loads(repaired)
+                    extra = {"request_timeout": _translation_gemini_timeout()} if fast else {}
+                    raw = self._call_gemini(system_prompt, user_prompt, response_schema, **extra)
+                data = _loads_json_loose(raw)
                 data["_provider"] = provider
+                logger.info("LLM çağrısı tamam: sağlayıcı=%s amaç=%s süre=%.1fs", provider,
+                            "çeviri" if fast else "üretim", time.monotonic() - call_started)
                 self._record_health(provider, time.monotonic() - call_started, "ok")
                 with self._lock:
                     data["_quota"] = dict(self.last_call)
@@ -1029,6 +1315,8 @@ class MultiLLMManager:
                     self._provider_cooldown_retryable.pop(provider, None)
                     self._provider_cooldown_quota.pop(provider, None)
                     self._provider_429_count.pop(provider, None)
+                    if provider == self.primary_provider:
+                        self._primary_timeouts = 0
                 return data
             except Exception as exc:
                 self._record_error(provider, exc)
@@ -1039,6 +1327,7 @@ class MultiLLMManager:
                     else "429" if getattr(exc, "status_code", None) == 429 or "429" in str(exc)
                     else "error",
                 )
+                billing = _is_billing_error(exc)
                 with self._lock:
                     # A 429 that lands while an earlier 429's cooldown is still
                     # active (concurrent workers) must not count as a second one.
@@ -1050,9 +1339,21 @@ class MultiLLMManager:
                         cooldown = 1
                     else:
                         cooldown = int(retry_after) if retry_after is not None else self._cooldown_for_error(exc)
+                        if fast and provider == "gemini" and _caused_by_timeout(exc):
+                            cooldown = int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0))
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
-                    self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)
+                    if provider == self.primary_provider:
+                        # Two consecutive primary timeouts: long cooldown so calls stop paying the full timeout each.
+                        slot_wait = any(isinstance(e, ClaudeSlotTimeout) for e in (exc, getattr(exc, "original_error", None)))
+                        if not slot_wait:  # local slot congestion is not a slow primary
+                            self._primary_timeouts = self._primary_timeouts + 1 if _is_timeout_error(exc) else 0
+                        if self._primary_timeouts >= 2:
+                            cooldown = max(cooldown, int(_float_env("PRIMARY_TIMEOUT_COOLDOWN_SECONDS", 300.0)))
+                    if billing:
+                        self._provider_cooldown_until.pop(provider, None)  # disabled, never a cooldown/retry loop
+                    else:
+                        self._provider_cooldown_until[provider] = time.time() + max(1, cooldown)
                 status = getattr(exc, "status_code", None)
                 if status is None:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -1066,11 +1367,21 @@ class MultiLLMManager:
                     if detail:
                         status_label = f"{status_label}: {detail}"
                 error_text = str(exc).casefold()
-                auth_failure = status in (401, 403) or any(
+                auth_failure = not billing and status in (401, 403) or any(
                     marker in error_text
                     for marker in ("unauthorized", "invalid api key", "invalid_api_key", "authentication failed")
                 )
-                if auth_failure:
+                claude_reason = claude_failure_reason(exc) if provider == "claude" else None
+                if claude_reason:
+                    with self._lock:
+                        self._provider_disabled_reason[provider] = claude_reason
+                    status_label = claude_reason
+                elif billing:
+                    reason = billing_disabled_reason(provider)
+                    with self._lock:
+                        self._provider_disabled_reason[provider] = reason
+                    status_label = f"{reason}: {self._safe_error_summary(getattr(exc, 'original_error', exc))}"
+                elif auth_failure:
                     reason = f"authentication failed (HTTP {status})" if status else "authentication failed"
                     with self._lock:
                         self._provider_disabled_reason[provider] = reason
@@ -1087,7 +1398,7 @@ class MultiLLMManager:
                             self._provider_disabled_reason[provider] = (
                                 "repeated HTTP 429; paused for the rest of this run"
                             )
-                retryable = (
+                retryable = not billing and (
                     bool(getattr(exc, "retryable", False))
                     or isinstance(exc, json.JSONDecodeError)
                     or status in (408, 425, 429, 500, 502, 503, 504)
@@ -1096,7 +1407,7 @@ class MultiLLMManager:
                     or "temporarily unavailable" in str(exc).lower()
                     or bool(re.search(r"\b(?:408|425|429|500|502|503|504)\b", str(exc)))
                 )
-                quota_limited = bool(getattr(exc, "quota_limited", False))
+                quota_limited = bool(getattr(exc, "quota_limited", False)) and not billing
                 with self._lock:
                     self._provider_cooldown_retryable[provider] = retryable
                     self._provider_cooldown_quota[provider] = quota_limited
@@ -1111,28 +1422,32 @@ class MultiLLMManager:
                     "bu süreçte devre dışı bırakıldı" if disabled else "sıradaki etkin sağlayıcı deneniyor",
                 )
         now = time.time()
+        with self._lock:  # snapshot: concurrent workers mutate these dicts
+            disabled_snapshot = dict(self._provider_disabled_reason)
+            cooldown_snapshot = dict(self._provider_cooldown_until)
+            quota_snapshot = dict(self._provider_cooldown_quota)
         recovering_providers = [
             provider
             for provider in self.providers
-            if provider not in self._provider_disabled_reason
-            and float(self._provider_cooldown_until.get(provider, 0.0)) > now
+            if provider not in disabled_snapshot
+            and float(cooldown_snapshot.get(provider, 0.0)) > now
         ]
         remaining = [
-            max(1, int(self._provider_cooldown_until[provider] - now))
+            max(1, int(cooldown_snapshot[provider] - now))
             for provider in recovering_providers
         ]
         all_providers_quota_blocked = bool(self.providers) and all(
             (
-                provider in self._provider_disabled_reason
+                provider in disabled_snapshot
                 and (
-                    "quota" in self._provider_disabled_reason[provider].casefold()
-                    or "429" in self._provider_disabled_reason[provider]
+                    "quota" in disabled_snapshot[provider].casefold()
+                    or "429" in disabled_snapshot[provider]
                 )
             )
             or (
-                provider not in self._provider_disabled_reason
-                and float(self._provider_cooldown_until.get(provider, 0.0)) > now
-                and bool(self._provider_cooldown_quota.get(provider, False))
+                provider not in disabled_snapshot
+                and float(cooldown_snapshot.get(provider, 0.0)) > now
+                and bool(quota_snapshot.get(provider, False))
             )
             for provider in self.providers
         )

@@ -2187,7 +2187,10 @@ class KnowleyTkinterApp(tk.Tk):
                 state_lbl = "PASİF"
                 state_color = MUTED
             elif disabled_reason:
-                state_lbl = "KOTA DOLU" if "quota" in disabled_reason or "429" in disabled_reason else "ERİŞİM HATASI"
+                if "kredi" in disabled_reason:
+                    state_lbl = "KREDİ BİTTİ"
+                else:
+                    state_lbl = "KOTA DOLU" if "quota" in disabled_reason or "429" in disabled_reason else "ERİŞİM HATASI"
                 state_color = ORANGE if state_lbl == "KOTA DOLU" else RED
             elif cooldown_remaining > 0:
                 state_lbl = f"BEKLEME {cooldown_remaining}s"
@@ -2248,7 +2251,9 @@ class KnowleyTkinterApp(tk.Tk):
                 ).pack(anchor="w")
             if disabled_reason:
                 reason = (
-                    "Ücretsiz kota sınırına ulaşıldı; bu uygulama çalışmasında duraklatıldı."
+                    disabled_reason[:1].upper() + disabled_reason[1:] + "; bu çalışmada devre dışı."
+                    if "kredi" in disabled_reason
+                    else "Ücretsiz kota sınırına ulaşıldı; bu uygulama çalışmasında duraklatıldı."
                     if "quota" in disabled_reason or "429" in disabled_reason
                     else "Kimlik doğrulama hatası; anahtar ve bölge ayarını kontrol edin."
                 )
