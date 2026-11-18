@@ -146,6 +146,29 @@ def _llm_batch_size(explicit: Optional[int] = None) -> int:
     return max(1, int(explicit)) if explicit else _env_int("TRANSLATION_LLM_BATCH_SIZE", 7)
 
 
+# Output-token weight per language (measured, haiku, 7-language batch: Latin ~310 tokens/language,
+# zh/ja/ko/ar/hi/th/bn ~975); Cyrillic/Greek/Vietnamese ~1.6 is an unmeasured estimate.
+_HEAVY_SCRIPT_LANGUAGES = frozenset({"zh", "zh-TW", "ja", "ko", "ar", "fa", "ur", "he", "hi", "bn", "th"})
+_MEDIUM_SCRIPT_LANGUAGES = frozenset({"ru", "uk", "el", "vi"})
+
+
+def _balanced_batches(languages: Sequence[str], batch_size: int) -> list[list[str]]:
+    """Same number of batches as plain slicing, but token-heavy scripts spread evenly (lower max-batch latency)."""
+    languages = list(languages)
+    count = -(-len(languages) // batch_size)
+    weight = lambda lang: 3.0 if lang in _HEAVY_SCRIPT_LANGUAGES else 1.6 if lang in _MEDIUM_SCRIPT_LANGUAGES else 1.0
+    if not any(lang in _HEAVY_SCRIPT_LANGUAGES or lang in _MEDIUM_SCRIPT_LANGUAGES for lang in languages):
+        return [languages[start : start + batch_size] for start in range(0, len(languages), batch_size)]
+    batches: list[list[str]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for lang in sorted(languages, key=lambda item: -weight(item)):  # stable: ties keep input order
+        open_batches = [i for i in range(count) if len(batches[i]) < batch_size]
+        target = min(open_batches, key=lambda i: loads[i])
+        batches[target].append(lang)
+        loads[target] += weight(lang)
+    return batches
+
+
 def _translation_max_tokens(languages: int, items: int = 1) -> int:
     """Output-token budget for one translation call (env TRANSLATION_TOKENS_PER_LANGUAGE, default 700)."""
     return min(16000, max(4096, languages * items * _env_int("TRANSLATION_TOKENS_PER_LANGUAGE", 700)))
@@ -1103,10 +1126,7 @@ def translate_localized_content(
     fallback_providers.extend(done_before.get("providers", []))
     azure_failed_targets = [lang for lang in azure_failed_targets if lang not in done_before.get("result", {})]
     batch_size = _llm_batch_size(llm_batch_size)
-    batches = [
-        azure_failed_targets[start : start + batch_size]
-        for start in range(0, len(azure_failed_targets), batch_size)
-    ]
+    batches = _balanced_batches(azure_failed_targets, batch_size)
 
     def _run_translation_group(languages: list[str]) -> Tuple[Dict[str, Dict[str, Any]], list[str], list[str]]:
         """One LLM call; binary-split on failure, then repair omitted languages."""
@@ -1214,4 +1234,5 @@ def translate_localized_content(
                 fallback_providers.append(name)
     if azure_result:
         fallback_providers.insert(0, "AZURE_TRANSLATOR")
+    result = {lang: result[lang] for lang in (source_language, *targets) if lang in result}  # batches are no longer contiguous
     return result, "+".join(fallback_providers)

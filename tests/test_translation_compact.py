@@ -84,3 +84,17 @@ class CompactTranslationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BalancedBatchTests(unittest.TestCase):
+    def test_same_batch_count_cap_and_coverage_with_heavy_scripts_spread(self):
+        from core.translation_service import SUPPORTED_LANGUAGE_CODES, _balanced_batches, _HEAVY_SCRIPT_LANGUAGES
+        langs = [c for c in SUPPORTED_LANGUAGE_CODES if c != "tr"]
+        batches = _balanced_batches(langs, 7)
+        self.assertEqual(len(batches), 5)
+        self.assertTrue(all(len(b) <= 7 for b in batches))
+        self.assertEqual(sorted(sum(batches, [])), sorted(langs))
+        heavy = [sum(l in _HEAVY_SCRIPT_LANGUAGES for l in b) for b in batches]
+        self.assertLessEqual(max(heavy) - min(heavy), 1)
+        self.assertEqual(_balanced_batches([], 7), [])
+        self.assertEqual(_balanced_batches(["en", "de"], 7), [["en", "de"]])
