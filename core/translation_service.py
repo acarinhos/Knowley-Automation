@@ -656,23 +656,30 @@ def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]
     return content
 
 
-def _normalize_translation(content: Mapping[str, Any], source: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """Clean one language's answer and require every field the source has; None = treat as omitted."""
+def _normalize_translation(
+    content: Mapping[str, Any], source: Mapping[str, Any], why: Optional[list] = None
+) -> Optional[Dict[str, Any]]:
+    """Clean one language's answer and require every field the source has; None = treat as omitted (reason appended to ``why``)."""
+    def fail(reason: str) -> None:
+        if why is not None:
+            why.append(reason)
+        return None
+
     normalized = _clean_content(content, source["filter_tag"])
     if not normalized["question"] or any(not value for value in normalized["options"].values()):
-        return None
+        return fail("question/options empty")
     if any(source[field] and not normalized[field] for field in ("hint", "distractor_trap_note", "keyword")):
-        return None
+        return fail("hint/trap/keyword empty")
     if source["simplified_question"] and not normalized["simplified_question"]:
-        return None
+        return fail("simplified_question empty")
     if source["clarified_options"] and any(
         not (normalized["clarified_options"] or {}).get(letter) for letter in "ABCD"
     ):
-        return None
+        return fail("clarified_options incomplete")
     if source["binary_fallback"]:
         binary = normalized.get("binary_fallback")
         if not isinstance(binary, Mapping) or not binary.get("statement"):
-            return None
+            return fail("binary statement empty")
         normalized["binary_fallback"] = {
             "statement": str(binary["statement"]).strip(),
             "is_true": source["binary_fallback"]["is_true"],
@@ -748,9 +755,12 @@ def _llm_translate(
         if isinstance(content, (list, tuple)):  # compact answer (also accepted from a provider that ignored the prompt)
             slots = slots or _compact_slots(source)
             content = _expand_compact(content, slots, source)
-        normalized = _normalize_translation(content, source) if isinstance(content, Mapping) else None
+        why: list = []
+        normalized = _normalize_translation(content, source, why) if isinstance(content, Mapping) else None
         if normalized is None:
             missing.append(lang)
+            logger.info("Translation for %s unusable: %s", lang,
+                        why[0] if why else "absent or malformed (not an object/array of the expected length)")
             continue
         result[lang] = normalized
     provider = str(data.get("_provider") or "LLM").upper()
