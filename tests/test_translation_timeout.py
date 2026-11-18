@@ -120,7 +120,7 @@ class ReviewFixesTest(unittest.TestCase):
             return ts.translate_localized_content(src or self.SRC, "en", self.LANGS, llm_manager=Mock(), prefer_azure=False, azure_cache=cache)
 
     def test_llm_done_not_reused_for_different_source(self):
-        def failing(source, sl, langs, manager):
+        def failing(source, sl, langs, manager, compact=None):
             if "l07" in langs:
                 raise AllProvidersCoolingDown(5, "c")
             return {l: {"question": l} for l in langs}, "P", []

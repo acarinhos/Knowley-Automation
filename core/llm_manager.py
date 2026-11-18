@@ -650,6 +650,7 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             usage_out.update(
                 input_tokens=sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
                 output_tokens=int(usage.get("output_tokens") or 0),
+                thinking_tokens=int((usage.get("output_tokens_details") or {}).get("thinking_tokens") or 0),
                 cost_usd=float(wrapper.get("total_cost_usd") or 0.0),
                 stop_reason=wrapper.get("stop_reason"),
             )
@@ -1111,7 +1112,10 @@ class MultiLLMManager:
             effort_kw["no_thinking"] = True  # translation needs no reasoning; CLAUDE_TRANSLATION_THINKING=1 restores it
         last_error: Optional[Exception] = None
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
-        for model_name in self.claude_models:
+        models = self.claude_models
+        if fast:  # measured: haiku-5-5 ignores every thinking-off switch (~2.7k thinking tokens of ~5.6k per call); claude-haiku-4-5 honours them (0)
+            models = [m for m in _csv_env("CLAUDE_TRANSLATION_MODELS", ["claude-haiku-4-5"]) if _valid_claude_model(m)] + list(models)
+        for model_name in dict.fromkeys(models):
             try:
                 for attempt in (0, 1):  # an unparsable answer is retried once on the same provider
                     started = time.monotonic()
@@ -1138,9 +1142,9 @@ class MultiLLMManager:
                         with self._lock:
                             state["input_tokens"] = int(state.get("input_tokens", 0)) + int(usage.get("input_tokens") or 0)
                             state["output_tokens"] = int(state.get("output_tokens", 0)) + int(usage.get("output_tokens") or 0)
-                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s parse_ok=%s deneme=%d",
+                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s düşünme=%s parse_ok=%s deneme=%d",
                                 model_name, time.monotonic() - started, slot_wait, usage.get("input_tokens"),
-                                usage.get("output_tokens"), parsed, attempt + 1)
+                                usage.get("output_tokens"), usage.get("thinking_tokens"), parsed, attempt + 1)
                     if parsed:
                         break
                     if usage.get("stop_reason") == "max_tokens":

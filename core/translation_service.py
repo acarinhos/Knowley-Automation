@@ -623,20 +623,16 @@ def _generate_translation_response(
 
 
 def _compact_translation_enabled(llm_manager: Any) -> bool:
-    """TRANSLATION_COMPACT: 1/0 force; default auto = only when the primary provider is the Claude CLI."""
-    mode = os.getenv("TRANSLATION_COMPACT", "auto").strip().casefold()
+    """TRANSLATION_COMPACT: 1 force, auto = only when the primary is the Claude CLI, default 0 (measured: no net saving once failed-JSON retries are counted)."""
+    mode = os.getenv("TRANSLATION_COMPACT", "0").strip().casefold()
     if mode in {"1", "true", "yes", "on"}:
         return True
     return mode == "auto" and getattr(llm_manager, "primary_provider", None) == "claude"
 
 
-_SLOT_TAGS = {
-    "question": "q", "option_A": "a", "option_B": "b", "option_C": "c", "option_D": "d", "explanation": "e",
-    "filter_tag": "f", "hint": "h", "distractor_trap_note": "n", "keyword": "k", "simplified_question": "s",
-    "clarified_A": "1", "clarified_B": "2", "clarified_C": "3", "clarified_D": "4", "binary_statement": "j",
-}
-_TAG_LEGEND = ("q=question, a-d=options A-D, e=explanation, f=filter tag, h=hint, n=distractor note, k=keyword, "
-               "s=simplified question, 1-4=clarified options A-D, j=binary statement")
+def _slot_prefix(index: int) -> str:
+    """Opaque 1-based position tag; letter tags ("q|") got translated by the model ("frage|") in long batches."""
+    return f"{index + 1}|"
 
 
 def _compact_slots(source: Mapping[str, Any]) -> list[str]:
@@ -655,8 +651,8 @@ def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]
     if not isinstance(values, (list, tuple)) or len(values) != len(slots):
         return None  # a shifted/short array must never be mapped to the wrong fields
     by_slot: Dict[str, str] = {}
-    for slot, value in zip(slots, values):
-        prefix = _SLOT_TAGS[slot] + "|"  # self-labelled: a swapped/skipped/shifted slot fails here, not silently
+    for index, (slot, value) in enumerate(zip(slots, values)):
+        prefix = _slot_prefix(index)  # self-labelled: a swapped/skipped/shifted slot fails here, not silently
         if not isinstance(value, str) or not value.startswith(prefix):
             return None
         by_slot[slot] = value[len(prefix):]
@@ -739,9 +735,9 @@ def _llm_translate(
     )
     compact_shape = (
         'Return minified single-line JSON with no spaces or indentation: {"translations": {"locale-code": [...]}}. '
-        f"Each locale value is an array of exactly {len(slots)} strings. Element i must be the tag, a pipe, then the translated text "
-        f'(for example "q|..."), with these tags in this exact order: {json.dumps([_SLOT_TAGS[x] for x in slots])}. '
-        f"Tags: {_TAG_LEGEND}. "
+        f"Each locale value is an array of exactly {len(slots)} strings, one per field in this order: {json.dumps(slots)}. "
+        'Element i (counting from 1) must be the number i, a pipe, then the translated text, e.g. "1|..." then "2|..."; '
+        "the number and pipe stay digits and are never translated. "
         "Every requested locale key must appear exactly once; never omit a language or leave a slot empty. "
         'The top-level "translations" key is required.'
     )
@@ -1054,6 +1050,7 @@ def translate_localized_content_batch(
                     source_language,
                     missing,
                     llm_manager,
+                    False,
                 )
                 results[start + offset].update(retry_result)
                 if retry_provider not in providers:
@@ -1169,10 +1166,10 @@ def translate_localized_content(
             if name not in group_providers:
                 group_providers.append(name)
 
-        def translate_split(langs: list[str]) -> list[str]:
+        def translate_split(langs: list[str], compact: Optional[bool] = None) -> list[str]:
             try:
                 partial, provider, missing = _llm_translate_with_cooldown(
-                    source, source_language, langs, llm_manager
+                    source, source_language, langs, llm_manager, compact
                 )
             except Exception as batch_error:
                 if getattr(batch_error, "retry_after", None) is not None or len(langs) == 1:
@@ -1183,7 +1180,7 @@ def translate_localized_content(
                     str(batch_error)[:180],
                 )
                 mid = len(langs) // 2
-                return translate_split(langs[:mid]) + translate_split(langs[mid:])
+                return translate_split(langs[:mid], False) + translate_split(langs[mid:], False)  # failed batch: verbose retry
             group_result.update(partial)
             add_provider(provider)
             if missing:

@@ -17,7 +17,7 @@ LANGS = ["en"] + [f"l{i:02d}" for i in range(20)]
 
 
 def _llm_fake(seen):
-    def fake(source, source_language, langs, manager):
+    def fake(source, source_language, langs, manager, compact=None):
         seen.extend(langs)
         return {lang: {"question": lang} for lang in langs}, "P", []
 
@@ -430,6 +430,14 @@ class ClaudeProviderTests(unittest.TestCase):
             child_env = popen.call_args.kwargs["env"]
             self.assertEqual(child_env.get("MAX_THINKING_TOKENS"), "0" if flag else None)
             self.assertEqual(child_env.get("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING"), "1" if flag else None)
+
+    def test_translation_calls_try_thinking_capable_off_model_first(self):
+        manager = self.manager("claude", True)
+        for fast, env, expected in ((True, {}, "claude-haiku-4-5"), (True, {"CLAUDE_TRANSLATION_MODELS": "haiku"}, "haiku"),
+                                    (False, {}, "haiku")):
+            with patch.dict(os.environ, env), patch.object(lm, "run_claude_cli", return_value='{"a": 1}') as run:
+                manager._call_claude("s", "u", fast=fast)
+            self.assertEqual(run.call_args.args[2], expected, (fast, env))
 
     def test_context_bloat_warns_once(self):
         lm._claude_context_warned = False

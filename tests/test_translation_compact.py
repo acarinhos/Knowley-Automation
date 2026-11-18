@@ -1,10 +1,11 @@
 """Compact (array-per-language) translation answers must parse to exactly what the verbose format parses to."""
 
 import json
+import os
 import unittest
 from unittest.mock import patch
 
-from core.translation_service import _SLOT_TAGS, _compact_slots, _llm_translate, _clean_content
+from core.translation_service import _slot_prefix, _compact_slots, _llm_translate, _clean_content
 
 FULL = {"question": "Q", "options": {k: k + "1" for k in "ABCD"}, "explanation": "E", "filter_tag": "T",
         "hint": "H", "distractor_trap_note": "N", "keyword": "K", "binary_fallback": {"statement": "S", "is_true": True},
@@ -40,7 +41,7 @@ class FakeLLM:
                     vals += [v["clarified_options"][k] for k in "ABCD"]
                 if src["binary_fallback"]:
                     vals.append(v["binary_fallback"]["statement"])
-                out[lang] = [f"{_SLOT_TAGS[slot]}|{val}" for slot, val in zip(_compact_slots(src), vals)]
+                out[lang] = [f"{_slot_prefix(i)}{val}" for i, val in enumerate(vals)]
             else:
                 out[lang] = v
         if self.mutate:
@@ -49,6 +50,18 @@ class FakeLLM:
 
 
 class CompactTranslationTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.dict("os.environ", {"TRANSLATION_COMPACT": "auto"})  # compact is opt-in (default off)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_compact_is_off_by_default(self):
+        with patch.dict("os.environ"):
+            os.environ.pop("TRANSLATION_COMPACT")
+            llm = FakeLLM(FULL, False)
+            _llm_translate(FULL, "tr", LANGS, llm)
+        self.assertNotIn("minified", llm.prompts[0]["output_shape"])
+
     def run_both(self, source):
         old = _llm_translate(source, "tr", LANGS, FakeLLM(source, False, primary="gemini"))
         new_llm = FakeLLM(source, True)
@@ -78,9 +91,9 @@ class CompactTranslationTests(unittest.TestCase):
             return f
         def skip(out):  # drop slot 7, append an extra value so the length still matches
             del out["ja"][7]
-            out["ja"].append("x|extra")
+            out["ja"].append("9|extra")
         cases = {"hint<->explanation": swap(5, 7), "B<->C": swap(2, 3), "skip+extra": skip,
-                 "none": lambda out: out["ja"].__setitem__(4, None), "nested": lambda out: out["ja"].__setitem__(4, ["d|x"]),
+                 "none": lambda out: out["ja"].__setitem__(4, None), "nested": lambda out: out["ja"].__setitem__(4, ["5|x"]),
                  "untagged": lambda out: out["ja"].__setitem__(1, out["ja"][1][2:]),
                  "repeated": lambda out: out["ja"].__setitem__(2, out["ja"][1])}
         for name, mutate in cases.items():
@@ -88,8 +101,8 @@ class CompactTranslationTests(unittest.TestCase):
             self.assertEqual((name, missing, list(result)), (name, ["ja"], ["de"]))
 
     def test_exactly_one_prefix_stripped(self):
-        llm = FakeLLM(FULL, True, mutate=lambda out: out["de"].__setitem__(0, "q|q|keeps own prefix"))
-        self.assertEqual(_llm_translate(FULL, "tr", LANGS, llm)[0]["de"]["question"], "q|keeps own prefix")
+        llm = FakeLLM(FULL, True, mutate=lambda out: out["de"].__setitem__(0, "1|1|keeps own prefix"))
+        self.assertEqual(_llm_translate(FULL, "tr", LANGS, llm)[0]["de"]["question"], "1|keeps own prefix")
 
     def test_explicit_compact_false_sends_verbose_prompt(self):
         llm = FakeLLM(FULL, False)
@@ -112,7 +125,7 @@ class CompactTranslationTests(unittest.TestCase):
 
     def test_map_recovery_accepts_arrays_without_wrapper(self):
         from core.translation_service import _translation_map_from_response
-        self.assertEqual(_translation_map_from_response({"de": ["q|x"]}, ["de", "ja"]), {"de": ["q|x"]})
+        self.assertEqual(_translation_map_from_response({"de": ["1|x"]}, ["de", "ja"]), {"de": ["1|x"]})
 
     def test_compact_only_for_claude_primary_unless_forced(self):
         llm = FakeLLM(FULL, False, "gemini")
