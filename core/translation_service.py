@@ -555,11 +555,11 @@ def _translation_map_from_response(
         if all(str(item_id) in data and isinstance(data[str(item_id)], Mapping) for item_id in item_ids):
             return {str(item_id): data[str(item_id)] for item_id in item_ids}
         return None
-    if any(language in data and isinstance(data[language], Mapping) for language in target_languages):
+    if any(language in data and isinstance(data[language], (Mapping, list, tuple)) for language in target_languages):
         return {
             language: data[language]
             for language in target_languages
-            if language in data and isinstance(data[language], Mapping)
+            if language in data and isinstance(data[language], (Mapping, list, tuple))
         }
     return None
 
@@ -571,6 +571,7 @@ def _generate_translation_response(
     target_languages: Sequence[str],
     *,
     item_ids: Optional[Sequence[str]] = None,
+    provider_prompts: Optional[Mapping[str, str]] = None,
 ) -> Tuple[Mapping[str, Any], Mapping[str, Any]]:
     """Rotate past providers that return valid JSON in the wrong shape."""
     provider_count = len(getattr(llm_manager, "providers", ()) or ())
@@ -588,6 +589,7 @@ def _generate_translation_response(
                 len(target_languages), len(item_ids) if item_ids else 1
             ),
             fast=True,
+            **({"provider_prompts": dict(provider_prompts)} if provider_prompts else {}),
         )
         if isinstance(data, Mapping):
             provider = str(data.get("_provider") or "LLM").upper()
@@ -628,6 +630,15 @@ def _compact_translation_enabled(llm_manager: Any) -> bool:
     return mode == "auto" and getattr(llm_manager, "primary_provider", None) == "claude"
 
 
+_SLOT_TAGS = {
+    "question": "q", "option_A": "a", "option_B": "b", "option_C": "c", "option_D": "d", "explanation": "e",
+    "filter_tag": "f", "hint": "h", "distractor_trap_note": "n", "keyword": "k", "simplified_question": "s",
+    "clarified_A": "1", "clarified_B": "2", "clarified_C": "3", "clarified_D": "4", "binary_statement": "j",
+}
+_TAG_LEGEND = ("q=question, a-d=options A-D, e=explanation, f=filter tag, h=hint, n=distractor note, k=keyword, "
+               "s=simplified question, 1-4=clarified options A-D, j=binary statement")
+
+
 def _compact_slots(source: Mapping[str, Any]) -> list[str]:
     """Positional array layout for one language: only the fields the source actually has."""
     slots = ["question", "option_A", "option_B", "option_C", "option_D", "explanation", "filter_tag"]
@@ -643,7 +654,12 @@ def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]
     """Map a compact per-language array back to the verbose schema; None when the array is malformed."""
     if not isinstance(values, (list, tuple)) or len(values) != len(slots):
         return None  # a shifted/short array must never be mapped to the wrong fields
-    by_slot = dict(zip(slots, ("" if value is None else str(value) for value in values)))
+    by_slot: Dict[str, str] = {}
+    for slot, value in zip(slots, values):
+        prefix = _SLOT_TAGS[slot] + "|"  # self-labelled: a swapped/skipped/shifted slot fails here, not silently
+        if not isinstance(value, str) or not value.startswith(prefix):
+            return None
+        by_slot[slot] = value[len(prefix):]
     content: Dict[str, Any] = {
         "question": by_slot["question"],
         "options": {letter: by_slot[f"option_{letter}"] for letter in "ABCD"},
@@ -693,12 +709,15 @@ def _llm_translate(
     source_language: str,
     target_languages: Sequence[str],
     llm_manager: Any,
+    compact: Optional[bool] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], str, list[str]]:
+    """``compact=False`` forces the verbose format (repair rounds); None = per TRANSLATION_COMPACT."""
     source = _clean_content(source_content, "trivia")
     targets = [lang for lang in dict.fromkeys(target_languages) if lang != source_language]
     if not targets:
         return {}, "LLM", []
-    compact = _compact_translation_enabled(llm_manager)
+    if compact is None:
+        compact = _compact_translation_enabled(llm_manager)
     slots = _compact_slots(source) if compact else []
     task = (
         "Translate the multiple-choice trivia item without changing its facts, "
@@ -706,47 +725,48 @@ def _llm_translate(
         "hint, distractor note, keyword, and binary fallback statement. Translate the simplified "
         "question and clarified A-D options too, preserving answer mappings. Preserve binary truth value. Return only JSON."
     )
-    if compact:
-        response_schema = _translation_response_schema(
-            {lang: {"type": "ARRAY", "items": {"type": "STRING"}} for lang in targets}
-        )
-        output_shape = (
-            'Return minified single-line JSON with no spaces or indentation: {"translations": {"locale-code": [...]}}. '
-            f"Each locale value is an array of exactly {len(slots)} strings, in this order: {json.dumps(slots)}. "
-            "Every requested locale key must appear exactly once; never omit a language or leave a slot empty. "
-            'The top-level "translations" key is required.'
-        )
-    else:
-        response_schema = _translation_response_schema(
-            {lang: _translation_content_schema() for lang in targets}
-        )
-        output_shape = (
-            'Return exactly this structure: {"translations": {"locale-code": '
-            '{"question": "...", "options": {"A": "...", "B": "...", '
-            '"C": "...", "D": "..."}, "explanation": "...", '
-            '"filter_tag": "...", "hint": "...", "distractor_trap_note": "...", '
-            '"keyword": "...", "binary_fallback": {"statement": "...", "is_true": true}, '
-            '"simplified_question": "...", "clarified_options": {"A": "...", "B": "...", "C": "...", "D": "..."}}}}. '
-            'Omit binary_fallback when absent; preserve its boolean when present. The top-level "translations" key is required.'
-        )
-    prompt = json.dumps(
-        {
-            "task": task,
-            "source_language": source_language,
-            "target_languages": {
-                lang: LANGUAGE_CODE_TO_NAME.get(lang, lang) for lang in targets
-            },
-            "correct_option": "Preserve the source option order exactly.",
-            "output_shape": output_shape,
-            "source_content": source,
-        },
-        ensure_ascii=False,
+    response_schema = _translation_response_schema(
+        {lang: _translation_content_schema() for lang in targets}
     )
+    verbose_shape = (
+        'Return exactly this structure: {"translations": {"locale-code": '
+        '{"question": "...", "options": {"A": "...", "B": "...", '
+        '"C": "...", "D": "..."}, "explanation": "...", '
+        '"filter_tag": "...", "hint": "...", "distractor_trap_note": "...", '
+        '"keyword": "...", "binary_fallback": {"statement": "...", "is_true": true}, '
+        '"simplified_question": "...", "clarified_options": {"A": "...", "B": "...", "C": "...", "D": "..."}}}}. '
+        'Omit binary_fallback when absent; preserve its boolean when present. The top-level "translations" key is required.'
+    )
+    compact_shape = (
+        'Return minified single-line JSON with no spaces or indentation: {"translations": {"locale-code": [...]}}. '
+        f"Each locale value is an array of exactly {len(slots)} strings. Element i must be the tag, a pipe, then the translated text "
+        f'(for example "q|..."), with these tags in this exact order: {json.dumps([_SLOT_TAGS[x] for x in slots])}. '
+        f"Tags: {_TAG_LEGEND}. "
+        "Every requested locale key must appear exactly once; never omit a language or leave a slot empty. "
+        'The top-level "translations" key is required.'
+    )
+
+    def render(output_shape: str) -> str:
+        return json.dumps(
+            {
+                "task": task,
+                "source_language": source_language,
+                "target_languages": {lang: LANGUAGE_CODE_TO_NAME.get(lang, lang) for lang in targets},
+                "correct_option": "Preserve the source option order exactly.",
+                "output_shape": output_shape,
+                "source_content": source,
+            },
+            ensure_ascii=False,
+        )
+
+    prompt = render(verbose_shape)  # every provider except the Claude CLI gets the verbose prompt
+    provider_prompts = {"claude": render(compact_shape)} if compact else None
     data, translations = _generate_translation_response(
         llm_manager,
         prompt,
         response_schema,
         targets,
+        provider_prompts=provider_prompts,
     )
     result: Dict[str, Dict[str, Any]] = {}
     missing: list[str] = []
@@ -925,6 +945,7 @@ def _llm_translate_with_cooldown(
     source_language: str,
     target_languages: Sequence[str],
     llm_manager: Any,
+    compact: Optional[bool] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], str, list[str]]:
     """Use at most one short retry interactively; let the worker handle long waits."""
     guarded_backfill = os.getenv("GEMINI_QUOTA_GUARD", "").strip().casefold() in {"1", "true", "yes", "on"}
@@ -936,6 +957,7 @@ def _llm_translate_with_cooldown(
                 source_language,
                 target_languages,
                 llm_manager,
+                compact,
             )
         except Exception as exc:
             retry_after = getattr(exc, "retry_after", None)
@@ -1183,7 +1205,7 @@ def translate_localized_content(
                 for retry_start in range(0, len(pending_languages), repair_batch_size):
                     repair_languages = pending_languages[retry_start : retry_start + repair_batch_size]
                     retry_result, retry_provider, still_missing = _llm_translate_with_cooldown(
-                        source, source_language, repair_languages, llm_manager
+                        source, source_language, repair_languages, llm_manager, False  # repair: verbose format only
                     )
                     group_result.update(retry_result)
                     add_provider(retry_provider)

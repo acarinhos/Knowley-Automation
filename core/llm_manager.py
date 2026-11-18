@@ -1263,11 +1263,14 @@ class MultiLLMManager:
         response_schema: Optional[Dict[str, Any]] = None,
         max_output_tokens: Optional[int] = None,
         fast: bool = False,
+        provider_prompts: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        """``fast``: latency-sensitive side calls (translation) skip providers that timed out
+        """``provider_prompts``: per-provider replacement user prompt (compact translation format for claude only).
+        ``fast``: latency-sensitive side calls (translation) skip providers that timed out
         recently and cap NVIDIA/Cohere per-call timeouts; generation never sets it."""
         errors: List[str] = []
         provider_errors: Dict[str, str] = {}
+        base_user_prompt = user_prompt
         # Only forwarded when set (translation calls), so generation is unchanged.
         token_kwargs = {"max_output_tokens": max_output_tokens} if max_output_tokens else {}
         # Health-ordered provider selection (replaces blind rotation).
@@ -1298,6 +1301,7 @@ class MultiLLMManager:
                 provider_errors.setdefault(provider, self.usage.get(provider, {}).get("last_error") or "cooldown")
                 continue
             call_started = time.monotonic()
+            user_prompt = (provider_prompts or {}).get(provider, base_user_prompt)
             try:
                 if provider == "groq":
                     raw = self._call_groq(system_prompt, user_prompt, **token_kwargs)

@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from core.translation_service import _compact_slots, _llm_translate, _clean_content
+from core.translation_service import _SLOT_TAGS, _compact_slots, _llm_translate, _clean_content
 
 FULL = {"question": "Q", "options": {k: k + "1" for k in "ABCD"}, "explanation": "E", "filter_tag": "T",
         "hint": "H", "distractor_trap_note": "N", "keyword": "K", "binary_fallback": {"statement": "S", "is_true": True},
@@ -24,7 +24,10 @@ class FakeLLM:
     def __init__(self, source, compact, primary="claude", mutate=None):
         self.source, self.compact, self.primary_provider, self.mutate, self.prompts = source, compact, primary, mutate, []
 
-    def generate_trivia(self, system, prompt, response_schema=None, **_kw):
+    def generate_trivia(self, system, prompt, response_schema=None, provider_prompts=None, **_kw):
+        self.alt = provider_prompts
+        if self.primary_provider == "claude":
+            prompt = (provider_prompts or {}).get("claude", prompt)  # the manager would send this to claude
         self.prompts.append(json.loads(prompt))
         src = _clean_content(self.source, "T")
         out = {}
@@ -37,7 +40,7 @@ class FakeLLM:
                     vals += [v["clarified_options"][k] for k in "ABCD"]
                 if src["binary_fallback"]:
                     vals.append(v["binary_fallback"]["statement"])
-                out[lang] = vals
+                out[lang] = [f"{_SLOT_TAGS[slot]}|{val}" for slot, val in zip(_compact_slots(src), vals)]
             else:
                 out[lang] = v
         if self.mutate:
@@ -68,6 +71,49 @@ class CompactTranslationTests(unittest.TestCase):
         result, _p, missing = _llm_translate(FULL, "tr", LANGS, llm)
         self.assertEqual((missing, list(result)), (["ja"], ["de"]))
 
+    def test_swap_shift_skip_nonstring_and_wrong_tags_are_rejected(self):
+        def swap(i, j):
+            def f(out):
+                out["ja"][i], out["ja"][j] = out["ja"][j], out["ja"][i]
+            return f
+        def skip(out):  # drop slot 7, append an extra value so the length still matches
+            del out["ja"][7]
+            out["ja"].append("x|extra")
+        cases = {"hint<->explanation": swap(5, 7), "B<->C": swap(2, 3), "skip+extra": skip,
+                 "none": lambda out: out["ja"].__setitem__(4, None), "nested": lambda out: out["ja"].__setitem__(4, ["d|x"]),
+                 "untagged": lambda out: out["ja"].__setitem__(1, out["ja"][1][2:]),
+                 "repeated": lambda out: out["ja"].__setitem__(2, out["ja"][1])}
+        for name, mutate in cases.items():
+            result, _p, missing = _llm_translate(FULL, "tr", LANGS, FakeLLM(FULL, True, mutate=mutate))
+            self.assertEqual((name, missing, list(result)), (name, ["ja"], ["de"]))
+
+    def test_exactly_one_prefix_stripped(self):
+        llm = FakeLLM(FULL, True, mutate=lambda out: out["de"].__setitem__(0, "q|q|keeps own prefix"))
+        self.assertEqual(_llm_translate(FULL, "tr", LANGS, llm)[0]["de"]["question"], "q|keeps own prefix")
+
+    def test_explicit_compact_false_sends_verbose_prompt(self):
+        llm = FakeLLM(FULL, False)
+        _llm_translate(FULL, "tr", LANGS, llm, compact=False)
+        self.assertNotIn("minified", llm.prompts[0]["output_shape"])
+
+    def test_repair_round_uses_verbose_format(self):
+        from core.translation_service import translate_localized_content
+        calls = []
+        class Llm(FakeLLM):
+            def generate_trivia(self, system, prompt, response_schema=None, provider_prompts=None, **kw):
+                calls.append(bool(provider_prompts))
+                self.compact = bool(provider_prompts)  # compact answers (always broken for ja) only when compact was requested
+                self.mutate = (lambda out: out.__setitem__("ja", ["garbage"])) if provider_prompts else None
+                return super().generate_trivia(system, prompt, response_schema, provider_prompts, **kw)
+        with patch.dict("os.environ", {"TRANSLATION_USE_AZURE": "0"}):
+            result, _p = translate_localized_content(FULL, "tr", LANGS, llm_manager=Llm(FULL, True))
+        self.assertEqual(set(result), set(LANGS))
+        self.assertEqual(calls, [True, False])
+
+    def test_map_recovery_accepts_arrays_without_wrapper(self):
+        from core.translation_service import _translation_map_from_response
+        self.assertEqual(_translation_map_from_response({"de": ["q|x"]}, ["de", "ja"]), {"de": ["q|x"]})
+
     def test_compact_only_for_claude_primary_unless_forced(self):
         llm = FakeLLM(FULL, False, "gemini")
         _llm_translate(FULL, "tr", LANGS, llm)
@@ -75,7 +121,8 @@ class CompactTranslationTests(unittest.TestCase):
         with patch.dict("os.environ", {"TRANSLATION_COMPACT": "1"}):
             llm = FakeLLM(FULL, True, "gemini")
             _llm_translate(FULL, "tr", LANGS, llm)
-            self.assertIn("minified", llm.prompts[0]["output_shape"])
+            self.assertIn("minified", json.loads(llm.alt["claude"])["output_shape"])
+            self.assertNotIn("minified", llm.prompts[0]["output_shape"])  # other providers keep the verbose prompt
         with patch.dict("os.environ", {"TRANSLATION_COMPACT": "0"}):
             llm = FakeLLM(FULL, False, "claude")
             _llm_translate(FULL, "tr", LANGS, llm)

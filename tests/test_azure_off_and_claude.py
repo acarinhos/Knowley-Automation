@@ -185,6 +185,17 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertEqual(data["_provider"], "claude")
         self.assertEqual(run.call_args.args[2], "haiku")  # cheapest model first
 
+    def test_provider_prompts_override_applies_only_to_that_provider(self):
+        manager = self.manager("claude,groq", True)
+        manager.providers = ["groq", "claude"]
+        seen = {}
+        manager._health_ordered_providers = lambda: ["groq", "claude"]
+        manager._call_groq = lambda system, user, **kw: seen.setdefault("groq", user) and "not json"
+        manager._call_claude = lambda system, user, **kw: seen.setdefault("claude", user) and '{"ok": true}'
+        data = manager.generate_trivia("s", "VERBOSE", provider_prompts={"claude": "COMPACT"})
+        self.assertEqual(seen, {"groq": "VERBOSE", "claude": "COMPACT"})
+        self.assertTrue(data["ok"])
+
     def test_claude_cmd_finds_claude_data_install(self):
         lm._discover_claude.cache_clear()
         self.addCleanup(lm._discover_claude.cache_clear)
