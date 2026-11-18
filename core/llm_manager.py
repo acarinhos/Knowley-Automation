@@ -474,7 +474,11 @@ def _valid_claude_model(name: str, env_name: str = "CLAUDE_MODELS") -> bool:
 # Translation-only models that failed (retired / rejected flag): skipped process-wide until the retry time passes.
 _BAD_TRANSLATION_MODELS: Dict[str, float] = {}
 _WARNED_TRANSLATION_MODELS: set = set()
+_TRANSLATION_MODEL_FAILS: Dict[str, int] = {}  # consecutive generic failures per translation model
 _BAD_TRANSLATION_LOCK = threading.Lock()
+_MODEL_SPECIFIC_ERROR_RE = re.compile(
+    r"not found|invalid model|unknown (?:option|model)|unrecognized (?:option|argument)|--effort|may not exist|does not exist"
+    r"|issue with the selected model", re.I)
 
 
 def claude_cmd() -> Optional[str]:
@@ -1123,10 +1127,12 @@ class MultiLLMManager:
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
         models = self.claude_models
         translation_models: List[str] = []
-        if fast:  # measured: haiku-5-5 ignores every thinking-off switch (~2.7k thinking tokens of ~5.6k per call); claude-haiku-4-5 honours them (0)
+        # OPT-IN only (default: none -> normal claude_models, i.e. haiku = Haiku 5.5). claude-haiku-4-5 honours the thinking-off
+        # switches (~-36% output tokens) but costs 10x per token ($1/$5 vs $0.10/$0.50 per M): measured cost/question ~5x higher.
+        if fast:
             now = time.monotonic()
             with _BAD_TRANSLATION_LOCK:
-                translation_models = [m for m in _csv_env("CLAUDE_TRANSLATION_MODELS", ["claude-haiku-4-5"])
+                translation_models = [m for m in _csv_env("CLAUDE_TRANSLATION_MODELS", [])
                                       if _valid_claude_model(m, "CLAUDE_TRANSLATION_MODELS")
                                       and m not in self.claude_models and _BAD_TRANSLATION_MODELS.get(m, 0.0) <= now]
             models = translation_models + list(models)
@@ -1153,6 +1159,8 @@ class MultiLLMManager:
                         state = self.usage["claude"]
                         state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + float(usage.get("cost_usd") or 0), 6)
                     if parsed:
+                        with _BAD_TRANSLATION_LOCK:
+                            _TRANSLATION_MODEL_FAILS.pop(model_name, None)
                         self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0),
                                              thinking_tokens=usage.get("thinking_tokens") or 0)
                     else:
@@ -1160,9 +1168,10 @@ class MultiLLMManager:
                             state["input_tokens"] = int(state.get("input_tokens", 0)) + int(usage.get("input_tokens") or 0)
                             state["output_tokens"] = int(state.get("output_tokens", 0)) + int(usage.get("output_tokens") or 0)
                             state["thinking_tokens"] = int(state.get("thinking_tokens", 0)) + int(usage.get("thinking_tokens") or 0)
-                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s düşünme=%s parse_ok=%s deneme=%d",
+                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s düşünme=%s maliyet=$%.4f parse_ok=%s deneme=%d",
                                 model_name, time.monotonic() - started, slot_wait, usage.get("input_tokens"),
-                                usage.get("output_tokens"), usage.get("thinking_tokens") or 0, parsed, attempt + 1)
+                                usage.get("output_tokens"), usage.get("thinking_tokens") or 0,
+                                float(usage.get("cost_usd") or 0), parsed, attempt + 1)
                     if parsed:
                         break
                     if usage.get("stop_reason") == "max_tokens":
@@ -1176,12 +1185,19 @@ class MultiLLMManager:
                 if _is_timeout_error(exc) or getattr(exc, "truncated", False):
                     break
                 if model_name in translation_models and isinstance(exc, ClaudeCLIError) and not exc.reason:
-                    # Model-specific (retired model / --effort rejected): skip it for a while, never touch provider state.
+                    # Skip the model for a while only on a model-specific error (retired / flag rejected) or the 2nd
+                    # consecutive generic failure; a single transient failure (exit!=0, empty output, 529) never excludes it.
                     retry = _float_env("CLAUDE_TRANSLATION_MODEL_RETRY_SECONDS", 1800.0)
                     with _BAD_TRANSLATION_LOCK:
-                        _BAD_TRANSLATION_MODELS[model_name] = time.monotonic() + retry
-                        first = model_name not in _WARNED_TRANSLATION_MODELS
-                        _WARNED_TRANSLATION_MODELS.add(model_name)
+                        fails = _TRANSLATION_MODEL_FAILS.get(model_name, 0) + 1
+                        _TRANSLATION_MODEL_FAILS[model_name] = fails
+                        exclude = fails >= 2 or bool(_MODEL_SPECIFIC_ERROR_RE.search(str(exc)))
+                        if exclude:
+                            _BAD_TRANSLATION_MODELS[model_name] = time.monotonic() + retry
+                            _TRANSLATION_MODEL_FAILS.pop(model_name, None)
+                        first = exclude and model_name not in _WARNED_TRANSLATION_MODELS
+                        if first:
+                            _WARNED_TRANSLATION_MODELS.add(model_name)
                     if first:
                         nxt = ordered[ordered.index(model_name) + 1:][:1]
                         logger.warning("Çeviri modeli %s kullanılamıyor (%s), %s'ye düşülüyor; düşünme token'ları geri açık olabilir "

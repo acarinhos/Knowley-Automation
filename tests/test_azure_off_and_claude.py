@@ -431,9 +431,9 @@ class ClaudeProviderTests(unittest.TestCase):
             self.assertEqual(child_env.get("MAX_THINKING_TOKENS"), "0" if flag else None)
             self.assertEqual(child_env.get("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING"), "1" if flag else None)
 
-    def test_translation_calls_try_thinking_capable_off_model_first(self):
+    def test_translation_model_override_is_opt_in(self):
         manager = self.manager("claude", True)
-        for fast, env, expected in ((True, {}, "claude-haiku-4-5"), (True, {"CLAUDE_TRANSLATION_MODELS": "haiku"}, "haiku"),
+        for fast, env, expected in ((True, {}, "haiku"), (True, {"CLAUDE_TRANSLATION_MODELS": "claude-haiku-4-5"}, "claude-haiku-4-5"),
                                     (False, {}, "haiku")):
             with patch.dict(os.environ, env), patch.object(lm, "run_claude_cli", return_value='{"a": 1}') as run:
                 manager._call_claude("s", "u", fast=fast)
