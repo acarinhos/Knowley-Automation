@@ -597,6 +597,67 @@ def _generate_translation_response(
     )
 
 
+def _compact_translation_enabled(llm_manager: Any) -> bool:
+    """TRANSLATION_COMPACT: 1/0 force; default auto = only when the primary provider is the Claude CLI."""
+    mode = os.getenv("TRANSLATION_COMPACT", "auto").strip().casefold()
+    if mode in {"1", "true", "yes", "on"}:
+        return True
+    return mode == "auto" and getattr(llm_manager, "primary_provider", None) == "claude"
+
+
+def _compact_slots(source: Mapping[str, Any]) -> list[str]:
+    """Positional array layout for one language: only the fields the source actually has."""
+    slots = ["question", "option_A", "option_B", "option_C", "option_D", "explanation", "filter_tag"]
+    slots += [f for f in ("hint", "distractor_trap_note", "keyword", "simplified_question") if source[f]]
+    if source["clarified_options"]:
+        slots += [f"clarified_{letter}" for letter in "ABCD"]
+    if source["binary_fallback"]:
+        slots.append("binary_statement")
+    return slots
+
+
+def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Map a compact per-language array back to the verbose schema; None when the array is malformed."""
+    if not isinstance(values, (list, tuple)) or len(values) != len(slots):
+        return None  # a shifted/short array must never be mapped to the wrong fields
+    by_slot = dict(zip(slots, ("" if value is None else str(value) for value in values)))
+    content: Dict[str, Any] = {
+        "question": by_slot["question"],
+        "options": {letter: by_slot[f"option_{letter}"] for letter in "ABCD"},
+    }
+    content.update({k: v for k, v in by_slot.items() if k in ("explanation", "filter_tag", "hint", "distractor_trap_note", "keyword", "simplified_question")})
+    if "clarified_A" in by_slot:
+        content["clarified_options"] = {letter: by_slot[f"clarified_{letter}"] for letter in "ABCD"}
+    if "binary_statement" in by_slot:
+        content["binary_fallback"] = {"statement": by_slot["binary_statement"], "is_true": source["binary_fallback"]["is_true"]}
+    return content
+
+
+def _normalize_translation(content: Mapping[str, Any], source: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Clean one language's answer and require every field the source has; None = treat as omitted."""
+    normalized = _clean_content(content, source["filter_tag"])
+    if not normalized["question"] or any(not value for value in normalized["options"].values()):
+        return None
+    if any(source[field] and not normalized[field] for field in ("hint", "distractor_trap_note", "keyword")):
+        return None
+    if source["simplified_question"] and not normalized["simplified_question"]:
+        return None
+    if source["clarified_options"] and any(
+        not (normalized["clarified_options"] or {}).get(letter) for letter in "ABCD"
+    ):
+        return None
+    if source["binary_fallback"]:
+        binary = normalized.get("binary_fallback")
+        if not isinstance(binary, Mapping) or not binary.get("statement"):
+            return None
+        normalized["binary_fallback"] = {
+            "statement": str(binary["statement"]).strip(),
+            "is_true": source["binary_fallback"]["is_true"],
+        }
+    normalized["explanation"] = normalized["explanation"] or source["explanation"]
+    return normalized
+
+
 def _llm_translate(
     source_content: Mapping[str, Any],
     source_language: str,
@@ -607,31 +668,46 @@ def _llm_translate(
     targets = [lang for lang in dict.fromkeys(target_languages) if lang != source_language]
     if not targets:
         return {}, "LLM", []
-    response_schema = _translation_response_schema(
-        {lang: _translation_content_schema() for lang in targets}
+    compact = _compact_translation_enabled(llm_manager)
+    slots = _compact_slots(source) if compact else []
+    task = (
+        "Translate the multiple-choice trivia item without changing its facts, "
+        "meaning, correct answer, or A/B/C/D option positions. Translate any non-empty "
+        "hint, distractor note, keyword, and binary fallback statement. Translate the simplified "
+        "question and clarified A-D options too, preserving answer mappings. Preserve binary truth value. Return only JSON."
     )
+    if compact:
+        response_schema = _translation_response_schema(
+            {lang: {"type": "ARRAY", "items": {"type": "STRING"}} for lang in targets}
+        )
+        output_shape = (
+            'Return minified single-line JSON with no spaces or indentation: {"translations": {"locale-code": [...]}}. '
+            f"Each locale value is an array of exactly {len(slots)} strings, in this order: {json.dumps(slots)}. "
+            "Every requested locale key must appear exactly once; never omit a language or leave a slot empty. "
+            'The top-level "translations" key is required.'
+        )
+    else:
+        response_schema = _translation_response_schema(
+            {lang: _translation_content_schema() for lang in targets}
+        )
+        output_shape = (
+            'Return exactly this structure: {"translations": {"locale-code": '
+            '{"question": "...", "options": {"A": "...", "B": "...", '
+            '"C": "...", "D": "..."}, "explanation": "...", '
+            '"filter_tag": "...", "hint": "...", "distractor_trap_note": "...", '
+            '"keyword": "...", "binary_fallback": {"statement": "...", "is_true": true}, '
+            '"simplified_question": "...", "clarified_options": {"A": "...", "B": "...", "C": "...", "D": "..."}}}}. '
+            'Omit binary_fallback when absent; preserve its boolean when present. The top-level "translations" key is required.'
+        )
     prompt = json.dumps(
         {
-            "task": (
-                "Translate the multiple-choice trivia item without changing its facts, "
-                "meaning, correct answer, or A/B/C/D option positions. Translate any non-empty "
-                "hint, distractor note, keyword, and binary fallback statement. Translate the simplified "
-                "question and clarified A-D options too, preserving answer mappings. Preserve binary truth value. Return only JSON."
-            ),
+            "task": task,
             "source_language": source_language,
             "target_languages": {
                 lang: LANGUAGE_CODE_TO_NAME.get(lang, lang) for lang in targets
             },
             "correct_option": "Preserve the source option order exactly.",
-            "output_shape": (
-                'Return exactly this structure: {"translations": {"locale-code": '
-                '{"question": "...", "options": {"A": "...", "B": "...", '
-                '"C": "...", "D": "..."}, "explanation": "...", '
-                '"filter_tag": "...", "hint": "...", "distractor_trap_note": "...", '
-                '"keyword": "...", "binary_fallback": {"statement": "...", "is_true": true}, '
-                '"simplified_question": "...", "clarified_options": {"A": "...", "B": "...", "C": "...", "D": "..."}}}}. '
-                'Omit binary_fallback when absent; preserve its boolean when present. The top-level "translations" key is required.'
-            ),
+            "output_shape": output_shape,
             "source_content": source,
         },
         ensure_ascii=False,
@@ -646,34 +722,13 @@ def _llm_translate(
     missing: list[str] = []
     for lang in targets:
         content = translations.get(lang)
-        if not isinstance(content, Mapping):
+        if isinstance(content, (list, tuple)):  # compact answer (also accepted from a provider that ignored the prompt)
+            slots = slots or _compact_slots(source)
+            content = _expand_compact(content, slots, source)
+        normalized = _normalize_translation(content, source) if isinstance(content, Mapping) else None
+        if normalized is None:
             missing.append(lang)
             continue
-        normalized = _clean_content(content, source["filter_tag"])
-        if not normalized["question"] or any(not value for value in normalized["options"].values()):
-            missing.append(lang)
-            continue
-        if any(source[field] and not normalized[field] for field in ("hint", "distractor_trap_note", "keyword")):
-            missing.append(lang)
-            continue
-        if source["simplified_question"] and not normalized["simplified_question"]:
-            missing.append(lang)
-            continue
-        if source["clarified_options"] and any(
-            not (normalized["clarified_options"] or {}).get(letter) for letter in "ABCD"
-        ):
-            missing.append(lang)
-            continue
-        if source["binary_fallback"]:
-            binary = normalized.get("binary_fallback")
-            if not isinstance(binary, Mapping) or not binary.get("statement"):
-                missing.append(lang)
-                continue
-            normalized["binary_fallback"] = {
-                "statement": str(binary["statement"]).strip(),
-                "is_true": source["binary_fallback"]["is_true"],
-            }
-        normalized["explanation"] = normalized["explanation"] or source["explanation"]
         result[lang] = normalized
     provider = str(data.get("_provider") or "LLM").upper()
     return result, provider, missing
