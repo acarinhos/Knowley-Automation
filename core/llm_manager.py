@@ -516,7 +516,7 @@ _CLAUDE_LOGIN_RE = re.compile(
     r"^\s*(?:error:\s*)?(?:not logged in\b|invalid api key\b[^\n]*/login)[^\n]*$", re.I | re.M)
 _CLAUDE_LIMIT_RE = re.compile(  # real forms: "You've hit your 5-hour limit · resets 7:40pm", "... your limit · resets 3pm"
     r"^\s*(?:error:\s*)?(?:claude (?:ai )?)?(?:usage limit reached|you'?ve hit your (?:[\w-]+ )?limit"
-    r"|[\w-]+ limit reached|rate limit (?:reached|exceeded))[^\n]*$", re.I | re.M)
+    r"|(?:[\w-]+ ){1,3}limit reached|rate limit (?:reached|exceeded))[^\n]*$", re.I | re.M)
 
 
 def _classify_claude_output(text: str, whole: bool = False) -> Optional[str]:
@@ -527,7 +527,9 @@ def _classify_claude_output(text: str, whole: bool = False) -> Optional[str]:
         return _CLAUDE_LOGIN_REASON
     if _CLAUDE_LIMIT_RE.search(text):
         reset = re.search(r"resets?(?: at)?\s+([^.\n]{1,50})", text, re.I)  # keeps a trailing "(Europe/Istanbul)"
-        return CLAUDE_LIMIT_REASON + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
+        epoch = re.search(r"limit reached\|(\d{10})\b", text, re.I)  # old form: "Claude AI usage limit reached|1700000000"
+        when = reset.group(1).strip() if reset else f"epoch {epoch.group(1)}" if epoch else ""
+        return CLAUDE_LIMIT_REASON + (f" (sıfırlanma: {when})" if when else "")
     return None
 
 
@@ -544,10 +546,13 @@ def parse_limit_reset(text: str, now: Optional[float] = None) -> Optional[float]
     """Epoch of the next reset named in "... resets 3pm", "resets 3:30pm (Europe/Istanbul)", "resets Nov 20, 2pm",
     "resets Mon 9am", "resets 15:00"; None when it cannot be read or is implausible (> 8 days away).
 
-    Without a "(Zone)" the machine's local zone is used (also when the zone database is unavailable on Windows).
+    Without a "(Zone)" the machine's local zone is used; a named zone that cannot be resolved gives None.
     """
     from zoneinfo import ZoneInfo
     now = time.time() if now is None else now
+    stamp = re.search(r"(?:limit reached\||\bepoch\s+)(\d{10})\b", text or "", re.I)
+    if stamp:
+        return float(stamp.group(1)) if 0 < float(stamp.group(1)) - now <= 8 * 86400 else None
     match = re.search(r"resets?(?: at)?\s+(.*)", text or "", re.I | re.S)
     body = match.group(1) if match else (text or "")
     tz = None
@@ -555,8 +560,10 @@ def parse_limit_reset(text: str, now: Optional[float] = None) -> Optional[float]
     if zone:
         try:
             tz = timezone.utc if zone.group(1).upper() in {"UTC", "GMT", "Z"} else ZoneInfo(zone.group(1))
-        except Exception:  # no tzdata on Windows: Istanbul has been fixed UTC+3 since 2016, otherwise use the local zone
-            tz = timezone(timedelta(hours=3)) if zone.group(1) in ("Europe/Istanbul", "Asia/Istanbul") else None
+        except Exception:  # no tzdata on Windows: Istanbul has been fixed UTC+3 since 2016; any other unknown zone is unreadable
+            if zone.group(1) not in ("Europe/Istanbul", "Asia/Istanbul"):
+                return None  # never guess: the caller falls back to the safe default wait
+            tz = timezone(timedelta(hours=3))
         body = _RESET_TZ_RE.sub(" ", body)
     current = datetime.fromtimestamp(now, tz) if tz else datetime.fromtimestamp(now).astimezone()
     clock = _RESET_TIME_RE.search(body)
@@ -1294,6 +1301,13 @@ class MultiLLMManager:
                 last_error = exc
                 if _is_timeout_error(exc) or getattr(exc, "truncated", False):
                     break
+                reason = exc.reason if isinstance(exc, ClaudeCLIError) else None
+                if reason == _CLAUDE_LOGIN_REASON or is_claude_limit_reason(reason):
+                    # Login/limit hits every model: stop. Only a limit naming one model skips just that model.
+                    named = re.search(r"\b(opus|sonnet|haiku)\b", f"{exc} {reason}", re.I)
+                    if named and is_claude_limit_reason(reason) and named.group(1).lower() in model_name.lower():
+                        continue
+                    break
                 if model_name in translation_models and isinstance(exc, ClaudeCLIError) and not exc.reason:
                     # Skip the model for a while only on a model-specific error (retired / flag rejected) or the 2nd
                     # consecutive generic failure; a single transient failure (exit!=0, empty output, 529) never excludes it.
@@ -1520,7 +1534,7 @@ class MultiLLMManager:
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
                     if woke:
-                        cooldown = min(cooldown, int(_float_env("SLEEP_RESUME_COOLDOWN_SECONDS", 3.0)))
+                        cooldown = min(cooldown, int(_float_env("SLEEP_RESUME_COOLDOWN_SECONDS", 10.0)))
                     elif provider == self.primary_provider:
                         # Two consecutive primary timeouts: long cooldown so calls stop paying the full timeout each.
                         slot_wait = any(isinstance(e, ClaudeSlotTimeout) for e in (exc, getattr(exc, "original_error", None)))
@@ -1553,8 +1567,10 @@ class MultiLLMManager:
                 if is_claude_limit_reason(claude_reason):
                     # Subscription limit: not a permanent failure. Cool down until the reset and let other providers work.
                     with self._lock:
-                        self._claude_limit_hits += 1
-                        retry_at = claude_limit_retry_at(exc, self._claude_limit_hits)
+                        retry_at = float(self._provider_limit_until.get(provider, 0.0))
+                        if retry_at <= time.time():  # a concurrent worker's error for the same limit period counts once
+                            self._claude_limit_hits += 1
+                            retry_at = claude_limit_retry_at(exc, self._claude_limit_hits)
                         self._provider_limit_until[provider] = retry_at
                         self._provider_cooldown_until[provider] = retry_at
                     status_label = claude_reason

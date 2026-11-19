@@ -179,7 +179,7 @@ class LimitManagerTests(unittest.TestCase):
                     manager.generate_trivia("s", "u")
             self.assertEqual(manager._primary_timeouts, expected_timeouts)
             if woke:
-                self.assertLessEqual(manager._provider_cooldown_until["groq"] - real_time.time(), 4)
+                self.assertLessEqual(manager._provider_cooldown_until["groq"] - real_time.time(), 10.5)
                 self.assertFalse(manager._provider_health.get("groq"))
             else:
                 self.assertGreater(manager._provider_cooldown_until["groq"] - real_time.time(), 30)
@@ -248,6 +248,31 @@ class LimitWaitWorkerTests(unittest.TestCase):
         self.assertIn("limit", str(exc))
         self.assertEqual(stop.waits, [])
 
+    def test_long_sleep_with_reset_already_past_keeps_going(self):
+        clock = [1_000_000.0]
+        fake_time = types.SimpleNamespace(**{k: getattr(real_time, k) for k in dir(real_time) if not k.startswith("_")})
+        fake_time.time = lambda: clock[0]
+        reset_at = clock[0] + 2 * 3600
+        calls = []
+
+        def generate(**_kwargs):
+            calls.append(1)
+            if len(calls) <= 2:  # 2nd call still sees the stale limit error although 9 h passed
+                raise AllProvidersCoolingDown(5, "x", limit_reset_at=reset_at)
+            return _q()
+
+        class SleepyStop(FakeClockStop):
+            def wait(self, seconds):
+                if not self.waits:
+                    self.clock[0] += 9 * 3600  # the PC slept through the reset
+                return super().wait(seconds)
+
+        with patch.dict(os.environ, {"KEEP_AWAKE": "0"}), patch.object(worker, "time", fake_time), \
+                patch("worker.generate_question_with_fallback", side_effect=generate):
+            summary = run_generation(_opts(), repository=SheetAlgorithmRepository(), llm_manager=FakeManager(),
+                                     stop_event=SleepyStop(clock))
+        self.assertEqual(summary["produced"], 1)
+
     def test_outage_cap_unchanged_for_short_outages(self):
         err = AllProvidersCoolingDown(299, "x")  # no limit_reset_at -> classic path still capped by LLM_OUTAGE_MAX_WAIT_SECONDS
         with patch.dict(os.environ, {"LLM_OUTAGE_MAX_WAIT_SECONDS": "0", "KEEP_AWAKE": "0"}), \
@@ -262,6 +287,77 @@ class LimitWaitWorkerTests(unittest.TestCase):
             run_generation(_opts())
         self.assertEqual(seen, [1])
         self.assertEqual(ka._count, 0)
+
+
+class ReviewFixTests(unittest.TestCase):
+    def manager(self):
+        return LimitManagerTests.manager(self)
+
+    def test_limit_stops_after_first_model_and_login_too(self):
+        for reason in (_limit_reason(), lm._CLAUDE_LOGIN_REASON):
+            manager = self.manager()
+            with patch.object(lm, "run_claude_cli", side_effect=ClaudeCLIError("x", reason)) as cli:
+                for _ in range(3):
+                    with self.assertRaises(Exception):
+                        manager._call_claude("s", "u")
+            self.assertEqual(cli.call_count, 3)  # one CLI call per request, not 3 models each (9)
+
+    def test_model_named_limit_skips_only_that_model(self):
+        manager = self.manager()
+        reason = _limit_reason("Opus weekly limit reached · resets 3pm")
+        calls = []
+
+        def fake(system, user, model, *a, **k):
+            calls.append(model)
+            if model == "haiku":
+                raise ClaudeCLIError("claude CLI exit 1: You've hit your Haiku limit", reason)
+            return '{"a": 1}'
+        with patch.object(lm, "run_claude_cli", side_effect=fake):
+            self.assertEqual(manager._call_claude("s", "u"), '{"a": 1}')
+        self.assertEqual(calls, ["haiku", "sonnet"])
+
+    def test_unknown_zone_is_not_guessed(self):
+        now = 1_700_000_000.0
+        for zone in ("America/New_York", "Asia/Tokyo"):
+            self.assertIsNone(lm.parse_limit_reset(f"resets 3pm ({zone})", now))
+            err = ClaudeCLIError("x", _limit_reason(f"You've hit your limit · resets 3pm ({zone})"))
+            self.assertEqual(lm.claude_limit_retry_at(err, 1, now=now), now + 5 * 3600 + 60)
+        self.assertIsNotNone(lm.parse_limit_reset("resets 3pm (Europe/Istanbul)", now))
+
+    def test_concurrent_limit_errors_count_once(self):
+        manager = self.manager()
+        manager.primary_provider = "claude"
+        with patch.object(manager, "_call_claude", side_effect=ClaudeCLIError("limit", _limit_reason())), \
+                patch.object(manager, "_call_groq", return_value='{"a": 1}'):
+            manager.generate_trivia("s", "u")
+            first = manager._provider_limit_until["claude"]
+            manager._provider_cooldown_until.pop("claude")  # a concurrent worker was already past the cooldown check
+            manager.generate_trivia("s", "u")
+        self.assertEqual(manager._claude_limit_hits, 1)
+        self.assertEqual(manager._provider_limit_until["claude"], first)
+
+    def test_classifier_forms_and_false_positives(self):
+        for text in ("Opus weekly limit reached ∙ resets Nov 20, 2pm", "Sonnet limit reached · resets 3pm",
+                     "Claude AI usage limit reached|1700000000"):
+            self.assertTrue(lm.is_claude_limit_reason(lm._classify_claude_output(text)), text)
+        self.assertEqual(lm.parse_limit_reset(lm._classify_claude_output("Claude AI usage limit reached|1700000000"),
+                                              1_700_000_000.0 - 3600), 1_700_000_000.0)
+        for text in ("Approaching usage limit · resets 3pm", "Credit balance is too low", "API Error: 429 rate limited",
+                     'API Error: 429 {"error": "rate limit exceeded"}'):
+            self.assertIsNone(lm._classify_claude_output(text), text)
+        self.assertIsNone(lm._classify_claude_output("Sure.\nOpus weekly limit reached · resets 3pm\nBye", whole=True))
+        self.assertIsNone(lm._classify_claude_output("Opus weekly limit reached · resets 3pm" + " x" * 200, whole=True))
+
+    def test_sleep_resume_default_cooldown_is_ten_seconds(self):
+        manager = self.manager()
+        manager.primary_provider = "groq"
+        with patch.object(ka, "recently_resumed", return_value=True), \
+                patch.object(manager, "_call_groq", side_effect=TimeoutError("timed out after 1s")), \
+                patch.object(manager, "_call_claude", side_effect=TimeoutError("timed out after 1s")):
+            with self.assertRaises(AllProvidersCoolingDown):
+                manager.generate_trivia("s", "u")
+        left = manager._provider_cooldown_until["groq"] - real_time.time()
+        self.assertTrue(8 < left <= 10.5, left)
 
 
 if __name__ == "__main__":

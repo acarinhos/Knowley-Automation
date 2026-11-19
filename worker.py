@@ -936,10 +936,11 @@ def _run_generation(
                                 emit_due = now_wall - limit_emit_at[0] >= LIMIT_STATUS_EVERY_SECONDS
                                 if emit_due:
                                     limit_emit_at[0] = now_wall
-                            if waited + remaining > limit_max_wait_seconds():
+                            cap = limit_max_wait_seconds()
+                            if remaining > cap or (remaining > 0 and waited + remaining > cap):  # remaining=0 after a long sleep is fine
                                 raise RuntimeError(
                                     f"Claude kullanım limiti doldu; sıfırlanmaya {format_wait(remaining)} var "
-                                    f"(bekleme üst sınırı {format_wait(limit_max_wait_seconds())}); üretim işi durduruldu."
+                                    f"(bekleme üst sınırı {format_wait(cap)}); üretim işi durduruldu."
                                 ) from err
                             if emit_due:
                                 message = (f"Claude limiti doldu, {format_wait(remaining)} sonra otomatik devam "
