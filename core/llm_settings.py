@@ -10,11 +10,13 @@ filtered to the selected ones); a provider without a stored model choice uses al
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
+logger = logging.getLogger(__name__)
 ROOT_DIR = Path(__file__).resolve().parents[1]
 SETTINGS_FILE = ROOT_DIR / "ui_llm_providers.json"  # *.json is git-ignored
 PROVIDERS = ("gemini", "groq", "cohere", "nvidia", "claude")  # claude = optional CLI, never in the default
@@ -81,13 +83,39 @@ def validate_selection(selection: Iterable[str]) -> List[str]:
     return [name for name in PROVIDERS if name in chosen]
 
 
+def claude_decision(path: Path = SETTINGS_FILE) -> Optional[bool]:
+    """True/False = the user explicitly (un)checked claude in the UI; None = never decided (marker absent)."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")).get("claude_selected")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+_claude_added_logged = False
+
+
 def load_selection(path: Path = SETTINGS_FILE) -> List[str]:
-    """Saved selection, or the default (gemini + groq) when the file is missing or invalid."""
+    """Saved selection, or the default (gemini + groq) when the file is missing or invalid.
+
+    Claude is added (and listed first) when the user never decided about it, LLM_PRIMARY_PROVIDER=claude and the CLI
+    is ready; an explicit "claude_selected": false is respected."""
+    global _claude_added_logged
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return validate_selection(data.get("providers", []))
+        chosen = validate_selection(data.get("providers", []))
     except (OSError, ValueError, AttributeError):
-        return list(DEFAULT_SELECTION)
+        chosen = list(DEFAULT_SELECTION)
+    if ("claude" not in chosen and claude_decision(path) is None
+            and os.environ.get("LLM_PRIMARY_PROVIDER", "").strip().casefold() == "claude"):
+        from core.llm_manager import claude_ready
+
+        if claude_ready():
+            chosen.insert(0, "claude")
+            if not _claude_added_logged:
+                _claude_added_logged = True
+                logger.info("Claude, yapılandırılmış birincil sağlayıcı (LLM_PRIMARY_PROVIDER=claude) olduğu için seçime eklendi.")
+    return chosen
 
 
 def load_models(path: Path = SETTINGS_FILE) -> Dict[str, List[str]]:
@@ -118,7 +146,7 @@ def save_selection(selection: Iterable[str], path: Path = SETTINGS_FILE,
     handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False)
     try:
         with handle:
-            handle.write(json.dumps({"providers": chosen, "models": chosen_models, **extra}, indent=2) + "\n")
+            handle.write(json.dumps({"providers": chosen, "models": chosen_models, "claude_selected": "claude" in chosen, **extra}, indent=2) + "\n")
         os.replace(handle.name, path)
     except BaseException:
         Path(handle.name).unlink(missing_ok=True)
@@ -197,3 +225,15 @@ def apply_translation_mode(use_azure: bool, path: Path = SETTINGS_FILE) -> bool:
     except OSError:
         pass  # persistence is best effort; the env value already applies to this process
     return use_azure
+
+
+def selection_info(selection: Iterable[str], models: Optional[Dict[str, Iterable[str]]] = None) -> List[dict]:
+    """Rows for the web UI: every provider with ready flag, catalogue, selected models and a hint when unusable."""
+    chosen, ready = set(selection), key_status()
+    models = models or {}
+    return [{
+        "name": name, "selected": name in chosen, "ready": ready.get(name, False),
+        "models": available_models(name), "selected_models": list(models.get(name) or available_models(name)),
+        "hint": "" if ready.get(name) else ("Claude CLI giriş yapılmamış: Terminalde `claude auth login`" if name == "claude"
+                                              else f"{KEY_ENV[name]} tanımlı değil"),
+    } for name in PROVIDERS]

@@ -929,7 +929,7 @@ class KnowleyTkinterApp(tk.Tk):
             var = tk.BooleanVar(value=name in selected)
             self.llm_vars[name] = var
             if name == "claude":
-                label = "Claude (CLI)" if keys.get(name) else "Claude (CLI) (giriş yok)"
+                label = "Claude (CLI)" if keys.get(name) else "Claude (CLI) (giriş yok: terminalde `claude auth login`)"
             else:
                 label = name.capitalize() if keys.get(name) else f"{name.capitalize()} (API anahtarı yok)"
             ttk.Checkbutton(

@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from firebase_admin import auth as firebase_auth
 from core.llm_manager import MultiLLMManager
-from core.llm_settings import apply_selection, load_models, load_selection, model_env, save_selection, validate_models, validate_selection
+from core.llm_settings import apply_selection, load_models, load_selection, model_env, save_selection, selection_info, validate_models, validate_selection
 from core.generator import QUESTION_SCHEMA_VERSION
 from core.sheet_algorithm import get_sheet_algorithm_repository
 from core.translation_service import LANGUAGE_CODE_TO_SHEET_NAME, SUPPORTED_LANGUAGE_CODES
@@ -95,6 +95,9 @@ class JobManager:
 
         ValueError: empty/unknown selection or no API key for any selected provider (nothing changes).
         RuntimeError: a job is running; the change is rejected and can be repeated when it has finished."""
+        if (not isinstance(selection, list) or not all(isinstance(x, str) for x in selection)
+                or not (models is None or (isinstance(models, dict) and all(isinstance(v, list) for v in models.values())))):
+            raise ValueError("Geçersiz istek: 'providers' metin listesi, 'models' ise {sağlayıcı: [model]} olmalı.")
         chosen = validate_selection(selection)
         with self.lock:
             if any(job["status"] in ACTIVE_JOB_STATUSES for job in self.jobs.values()):
@@ -466,6 +469,7 @@ class KnowleyHandler(BaseHTTPRequestHandler):
                     ],
                     "firebase": firebase_summary(live=False),
                     "providers": manager.llm_manager.status(live=False) if manager.llm_manager else {},
+                    "llm_selection": selection_info(manager.selection, manager.models),
                     "latest_job": manager.latest(),
                 }
             )
@@ -541,6 +545,14 @@ class KnowleyHandler(BaseHTTPRequestHandler):
                     repository=get_manager().repository,
                 )
                 self._json(request, HTTPStatus.ACCEPTED)
+                return
+            if parsed.path == "/api/providers":
+                body, manager = self._read_json(), get_manager()
+                if not isinstance(body, dict):
+                    raise ValueError("Geçersiz istek: gövde bir nesne olmalı.")
+                manager.set_providers(body.get("providers"), body.get("models"))
+                self._json({"providers": manager.llm_manager.status(live=False),
+                            "llm_selection": selection_info(manager.selection, manager.models)})
                 return
             if parsed.path == "/api/jobs":
                 self._json(get_manager().start(self._read_json()), HTTPStatus.ACCEPTED)
