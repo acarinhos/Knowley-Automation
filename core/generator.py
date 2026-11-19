@@ -29,6 +29,7 @@ except Exception:
     SERVER_TIMESTAMP = None
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
 from core.stage_timing import stage
+from core.question_ledger import DuplicateQuestionError
 from core.translation_service import (
     COUNTRY_LANGUAGE_CODES,
     LANGUAGE_CODE_TO_NAME,
@@ -1041,6 +1042,7 @@ def generate_question_with_fallback(
     target_global_score: Optional[int] = None,
     question_type: str = MULTIPLE_CHOICE,
     true_false_answer: Optional[bool] = None,
+    dedup_gate: Optional[Any] = None,
     **kwargs: Any,
 ) -> GeneratedQuestion:
     """
@@ -1174,6 +1176,8 @@ def generate_question_with_fallback(
             # Anti-Bürokrasi ve Trivia uyumluluk doğrulaması (Python Guard)
             validate_trivia_compliance(candidate_q)
             validate_skill_support_fields(candidate_q, source_language)
+            if dedup_gate is not None:
+                dedup_gate.check(candidate_q, source_language)  # before translation: a duplicate costs no translation tokens
             source_content = candidate_q.translations[source_language].model_dump()
             if question_type == TRUE_FALSE:
                 _pad_binary_options(source_content)  # translation pipeline is A-D; padding is stripped again below
@@ -1222,11 +1226,23 @@ def generate_question_with_fallback(
             # Regenerating the source question cannot repair omitted locales and
             # needlessly spends generation quota.
             raise
+        except DuplicateQuestionError as err:
+            last_error = err
+            logging.warning(f"Benzer soru reddedildi ({attempt}/{max_retries}): {err}")
+            prompt += (
+                f"\n\nDİKKAT: Şu soru zaten var, benzerini üretme: '{err.text}'. "
+                "Tamamen farklı bir konu/varlık ve farklı bir soru üret."
+            )
+            continue
         except Exception as err:
             last_error = err
+            if dedup_gate is not None:
+                dedup_gate.release()
             logging.warning(f"Soru üretim/doğrulama denemesi ({attempt}/{max_retries}) başarısız: {err}")
             continue
 
+    if not q and isinstance(last_error, DuplicateQuestionError):
+        raise last_error
     if not q:
         raise RuntimeError(f"Soru üretimi başarısız oldu! Son hata: {last_error}")
 

@@ -35,6 +35,7 @@ from core.question_types import (
     collection_for,
     normalize_question_types,
 )
+from core.question_ledger import DedupGate, DuplicateQuestionError, dedup_enabled, get_ledger
 from core.topic_diversity import TopicDiversityTracker, avoid_line, topic_terms
 from core.visual_questions import (
     VisualQuestionSchedule,
@@ -218,6 +219,20 @@ class GenerationOptions:
         self.duration_seconds = None
         return self
 
+def _hash_seed(translations: Any) -> Optional[str]:
+    translations = translations or {}
+    for lang in ("en", "tr"):
+        content = translations.get(lang)
+        question = content.get("question") if isinstance(content, dict) else getattr(content, "question", None)
+        if question:
+            return question
+    for content in translations.values():
+        question = content.get("question") if isinstance(content, dict) else getattr(content, "question", None)
+        if question:
+            return question
+    return None
+
+
 def save_worker_question(db: Any, question_obj: GeneratedQuestion) -> bool:
     try:
         if isinstance(question_obj, dict):
@@ -260,23 +275,7 @@ def save_worker_question(db: Any, question_obj: GeneratedQuestion) -> bool:
                 else q_dict.get("difficulty_local")
             )
 
-        translations = q_dict.get("translations", {})
-        hash_seed = next(
-            (
-                translations.get(lang, {}).get("question")
-                for lang in ("en", "tr")
-                if isinstance(translations.get(lang), dict)
-                and translations.get(lang, {}).get("question")
-            ),
-            None,
-        ) or next(
-            (
-                content.get("question")
-                for content in translations.values()
-                if isinstance(content, dict) and content.get("question")
-            ),
-            str(time.time()),
-        )
+        hash_seed = _hash_seed(q_dict.get("translations", {})) or str(time.time())
         q_hash = generate_question_hash(hash_seed)
         target_collection = collection_for(q_dict.get("question_type"))
         doc_ref = db.collection(target_collection).document(q_hash)
@@ -397,6 +396,13 @@ def run_generation(
 
     from core.difficulty_balancer import DifficultyBalancer
     from core.generation_planner import GenerationPlanner
+
+    ledger = None
+    if dedup_enabled():
+        try:
+            ledger = get_ledger(db, persist=bool(options.write_to_firestore and db is not None))
+        except Exception as exc:  # the ledger must never stop production
+            logging.warning("Tekrar defteri (ledger) açılamadı, benzerlik kapısı kapalı: %s", exc)
 
     custom_difficulty_counts = (
         options.difficulty_counts_per_10
@@ -619,6 +625,14 @@ def run_generation(
         if db is not None and options.write_to_firestore:
             topic_tracker.seed_from_db(db, primary_cat, target_sub, question_type=question_type)  # outside the planning lock
         algorithm_context += avoid_line(topic_tracker, primary_cat, target_sub)
+        gate = DedupGate(
+            ledger,
+            on_reject=lambda err: _emit(
+                on_event, "duplicate_rejected", index=item_index, category=primary_cat,
+                similar_id=err.similar_id, score=round(err.score, 3),
+                message=f"duplicate_rejected (benzer: {err.similar_id}, skor {err.score:.2f})",
+            ),
+        ) if ledger is not None else None
         try:
             attempt = 0
             stage_timing.reset()  # once per item: pauses and retries accumulate so total ~ wall time
@@ -659,6 +673,7 @@ def run_generation(
                         llm_manager=manager,
                         question_type=question_type,
                         true_false_answer=true_false_answer,
+                        dedup_gate=gate,
                     )
 
                     with lock:
@@ -713,6 +728,11 @@ def run_generation(
                                 with stage_timing.stage("save"):
                                     saved = save_worker_question(db, q_data) if options.write_to_firestore else True
                                 if saved:
+                                    if gate is not None:
+                                        gate.commit(
+                                            generate_question_hash(_hash_seed(q_data.translations) or ""),
+                                            collection_for(question_type),
+                                        )
                                     reserved_difficulty = None
                                     reserved_local_difficulty = None
                                     if starting_assignment_pending:
@@ -759,6 +779,13 @@ def run_generation(
                                 starting_difficulty_assigner.rollback(q_data)
                                 starting_assignment_pending = False
                             raise
+                    break
+                except DuplicateQuestionError as err:
+                    # near-duplicate rejected `max_retries` times inside the generator (before translation): give up this slot
+                    with lock:
+                        duplicate_count += 1
+                    logging.warning("Benzer soru üretimi bırakıldı: %s", err)
+                    _emit(on_event, "duplicate", index=item_index, category=primary_cat)
                     break
                 except Exception as err:
                     if starting_assignment_pending:
@@ -852,6 +879,8 @@ def run_generation(
             if not stop_event.is_set() and options.sleep_between_requests > 0:
                 stop_event.wait(options.sleep_between_requests)
         finally:
+            if gate is not None:
+                gate.release()  # no-op once committed
             with lock:
                 reserved_targets[:] = [t for t in reserved_targets if t is not algorithm_target]
                 if visual_question:
