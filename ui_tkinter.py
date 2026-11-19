@@ -1106,6 +1106,7 @@ class KnowleyTkinterApp(tk.Tk):
         self.event_text.tag_configure("retry", foreground=ORANGE)
         self.event_text.tag_configure("duplicate", foreground=MUTED)
         self.event_text.tag_configure("duplicate_rejected", foreground=MUTED)
+        self.event_text.tag_configure("quarantined", foreground=ORANGE)
         self.event_text.tag_configure("completed", foreground=GREEN, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("stopped", foreground=ORANGE, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("failed", foreground=RED, font=("Consolas", 9, "bold"))
@@ -2453,6 +2454,7 @@ class KnowleyTkinterApp(tk.Tk):
             "provider_unavailable": "!",
             "duplicate": "≋",
             "duplicate_rejected": "≋",
+            "quarantined": "⛔",
             "completed": "◆",
             "stopped": "■",
             "failed": "!",
@@ -2489,6 +2491,8 @@ class KnowleyTkinterApp(tk.Tk):
                 msg = f"Tekrar soru elendi (benzer: {ev.get('similar_id')}, skor {ev.get('score')})"
             elif kind == "duplicate":
                 msg = f"{ev.get('category')} için tekrar soru atlandı."
+            elif kind == "quarantined":
+                msg = f"{ev.get('category')} sorusu karantinaya alındı: {str(ev.get('message', ''))[:200]}"
             elif kind == "completed":
                 msg = f"{ev.get('produced')} soru başarıyla tamamlandı."
             elif kind == "stopped":
