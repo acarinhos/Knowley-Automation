@@ -111,6 +111,7 @@ class QuestionLedger:
         self._pending: Dict[int, int] = {}
         self._next_token = 0
         self._fh = None
+        self._closed = False
         self._deadline: Optional[float] = None
         self.synced: Dict[str, str] = {}
         self.sync_ok = False
@@ -221,12 +222,17 @@ class QuestionLedger:
             with open(self.path, "rb") as probe:
                 probe.seek(-1, os.SEEK_END)
                 needs_newline = probe.read(1) != b"\n"  # truncated last line must not swallow the next record
-        self._fh = open(self.path, "a", encoding="utf-8")
-        if needs_newline:
-            self._fh.write("\n")
+        fh = open(self.path, "a", encoding="utf-8")
+        try:
+            if needs_newline:
+                fh.write("\n")
+        except BaseException:
+            fh.close()
+            raise
+        self._fh = fh
 
     def _append(self, row: Dict[str, Any]) -> None:
-        if not self.path:
+        if not self.path or self._closed:  # a late background add_doc must not reopen (leak) a closed ledger
             return
         try:
             if self._fh is None:
@@ -238,6 +244,7 @@ class QuestionLedger:
 
     def close(self) -> None:
         with self._lock:
+            self._closed = True
             if self._fh is not None:
                 try:
                     self._fh.close()
@@ -249,7 +256,7 @@ class QuestionLedger:
         if not self.path or not os.path.exists(self.path):
             return
         try:
-            with open(self.path, "r", encoding="utf-8", errors="replace") as fh:
+            with open(self.path, "r", encoding="utf-8-sig", errors="replace") as fh:
                 for line in fh:
                     if not line.strip():
                         continue
@@ -260,7 +267,8 @@ class QuestionLedger:
                         if "meta" in row:
                             self.synced = {str(k): str(v) for k, v in dict(row["meta"].get("synced") or {}).items()}
                         elif row.get("i") and row["i"] not in self._by_id:
-                            fp = Fingerprint("", "", str(row.get("l") or "en"), str(row.get("k") or MCQ))
+                            qtype = str(row.get("k") or QTYPE_BY_COLLECTION.get(str(row.get("c") or ""), MCQ))  # rows written before "k" existed
+                            fp = Fingerprint("", "", str(row.get("l") or "en"), qtype)
                             fp.tokens = frozenset(str(x) for x in row.get("q") or ())
                             fp.answer = frozenset(str(x) for x in row.get("a") or ())
                             fp.sig = tuple(sorted(str(x) for x in row.get("s") or ()))
@@ -276,8 +284,11 @@ class QuestionLedger:
     # --- Firestore sync (read-only) ---
     def sync_from_firestore(self, db: Any, timeout: Optional[float] = None) -> bool:
         """One scan: `questions` is fed by OptionBalancer's own scan (no second pass); typed collections are incremental.
-        Never raises and never blocks longer than `timeout` (DEDUP_SYNC_TIMEOUT_S, default 60s): on failure/timeout the
-        ledger keeps whatever it has and the run continues. Returns True only when every collection was read."""
+        Never raises. This call returns within `timeout` (DEDUP_SYNC_TIMEOUT_S, default 60s) and the run continues with
+        whatever the ledger has; the sync thread keeps going and records its own result when it finishes.
+        LIMIT: OptionBalancer's scan holds OptionBalancer._lock while it streams `questions` and cannot be interrupted, so
+        anything else calling OptionBalancer.get_instance (e.g. the first save) still waits for that scan, timeout or not.
+        Returns True only when every collection was read."""
         if self._sync_thread is not None and self._sync_thread.is_alive():
             return False  # a previous (timed-out) sync is still running in the background
         timeout = sync_timeout_from_env() if timeout is None else timeout
@@ -287,7 +298,7 @@ class QuestionLedger:
 
         def run() -> None:
             try:
-                result[0] = self._sync(db)
+                result[0] = self.sync_ok = self._sync(db)  # a late finish still records its own result
             except Exception as exc:
                 logger.warning("ledger Firestore'dan doldurulamadı, yerel/oturum ledger ile devam: %s", exc)
 
@@ -325,7 +336,7 @@ class QuestionLedger:
                 done[collection] = started
             else:
                 ok = False
-        if done and time.monotonic() <= (self._deadline or float("inf")):
+        if done:  # no deadline check: whatever was read is real, so the next retry need not re-read it
             self.synced.update(done)
             with self._lock:
                 self._append({"meta": {"synced": self.synced}})
@@ -339,6 +350,7 @@ class QuestionLedger:
                 query = query.where("created_at", ">", datetime.fromisoformat(since))
             for doc in query.select(_SELECT).stream(timeout=120):
                 if time.monotonic() > (self._deadline or float("inf")):
+                    # typed collections only: the since-based retry is incremental, so stopping here loses nothing
                     logger.warning("ledger '%s' taraması süre sınırında kesildi", collection)
                     return False
                 self.add_doc(collection, doc.id, doc.to_dict() or {})

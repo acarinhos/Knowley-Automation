@@ -10,7 +10,7 @@ from core.difficulty_balancer import DifficultyBalancer
 from core.option_balancer import OptionBalancer
 from core.question_ledger import DuplicateQuestionError, Fingerprint, QuestionLedger, _reset_shared, get_ledger
 from core.sheet_algorithm import SheetAlgorithmRepository
-from tests.test_worker_generation import FakeManager, fake_question
+from tests.test_worker_generation import FakeImageResolver, FakeManager, fake_question
 from worker import GenerationOptions, run_generation
 
 
@@ -71,6 +71,60 @@ class CorruptFileTests(unittest.TestCase):
             self.assertEqual(len(QuestionLedger(path=led.path)), 5000)
 
 
+class CompatAndHandleTests(unittest.TestCase):
+    def test_old_rows_without_k_use_collection_type_and_bom_is_tolerated(self):
+        row = '{"i":"t1","c":"tfquestions","l":"en","q":["the","sun","is","a","star"],"a":[],"s":[],"t":"The sun is a star."}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "l.jsonl")
+            with open(path, "wb") as fh:
+                fh.write(b"\xef\xbb\xbf" + row.encode())
+            led = QuestionLedger(path=path)
+            self.assertEqual(led.skipped_rows, 0)
+            self.assertEqual(len(led), 1)
+            with self.assertRaises(DuplicateQuestionError):
+                led.check_and_reserve(fp("The sun is a star.", "", "true_false"))
+            led.check_and_reserve(fp("The sun is a star.", "Star", "multiple_choice"))  # not matched as MCQ
+            led.close()
+
+    def test_closed_ledger_ignores_late_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "l.jsonl")
+            led = QuestionLedger(path=path)
+            led.close()
+            led.add_doc("questions", "late", doc("Late background question?", "x"))
+            self.assertIsNone(led._fh)
+            self.assertFalse(os.path.exists(path))
+
+    def test_open_failure_does_not_leave_handle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "l.jsonl")
+            with open(path, "wb") as fh:
+                fh.write(b"{partial")
+            led = QuestionLedger(path=path)
+            real_open = open
+            closed = []
+
+            class Boom:
+                def __init__(self, f):
+                    self.f = f
+
+                def write(self, *_):
+                    raise OSError("disk full")
+
+                def close(self):
+                    self.f.close()
+                    closed.append(1)
+
+            def fake_open(p_, m="r", *a, **k):
+                return Boom(real_open(p_, m, *a, **k)) if m == "a" else real_open(p_, m, *a, **k)
+
+            with patch("builtins.open", fake_open):
+                led.add_doc("questions", "d1", doc("Some question here?", "x"))
+            self.assertIsNone(led._fh)
+            self.assertEqual(closed, [1])
+            self.assertEqual(len(led), 1)  # still indexed in-session
+
+
 class SyncTests(unittest.TestCase):
     def setUp(self):
         _reset_shared()
@@ -85,6 +139,22 @@ class SyncTests(unittest.TestCase):
             self.assertFalse(led.sync_from_firestore(MagicMock(), timeout=0.2))
             self.assertLess(time.perf_counter() - start, 1.0)
         led.check_and_reserve(fp("Who wrote Hamlet?", "Shakespeare"))  # session ledger still works
+
+    def test_late_finishing_sync_records_its_own_result(self):
+        led = QuestionLedger(path=None)
+        db = MagicMock()
+        db.collection.return_value.select.return_value.stream.return_value = []
+
+        def slow(**kw):
+            time.sleep(0.5)
+            led.add_doc("questions", "s1", doc("What is the capital of France?", "Paris"))
+
+        with patch.object(OptionBalancer, "get_instance", side_effect=slow):
+            self.assertFalse(led.sync_from_firestore(db, timeout=0.1))
+            self.assertFalse(led.sync_ok)
+            led._sync_thread.join(3)
+        self.assertTrue(led.sync_ok)  # recorded by the thread itself
+        self.assertEqual(len(led), 1)
 
     def test_failed_sync_is_retried_later_but_not_immediately(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"DEDUP_LEDGER_PATH": os.path.join(tmp, "a.jsonl")}):
@@ -196,6 +266,26 @@ class WorkerDuplicateTests(unittest.TestCase):
         self.assertGreaterEqual(len(returned), 4)  # every rejected slot gives its difficulty target back
         rotated = [e for e in events if e["event"] == "duplicate" and e.get("rotated")]
         self.assertEqual(len(rotated), 2)  # after every 2nd consecutive miss in the same subcategory
+
+    def test_visual_mode_does_not_rotate_slots(self):
+        events, calls = [], []
+
+        def gen(**kwargs):
+            calls.append(1)
+            if len(calls) <= 3:
+                raise DuplicateQuestionError("o", 0.9, "q")
+            return fake_question(**kwargs)
+
+        with patch.dict(os.environ, {"DEDUP_MAX_CONSECUTIVE": "1"}), patch("worker.generate_question_with_fallback", side_effect=gen):
+            options = GenerationOptions(
+                question_count=1, generation_mode="basic", difficulty="Orta", combo_percent=0, sleep_between_requests=0,
+                max_retries=3, write_to_firestore=False, visual_questions_enabled=True,
+            )
+            run_generation(options, repository=SheetAlgorithmRepository(), llm_manager=FakeManager(),
+                           image_resolver=FakeImageResolver(), on_event=events.append)
+        dups = [e for e in events if e["event"] == "duplicate"]
+        self.assertEqual(len(dups), 3)
+        self.assertFalse(any(e.get("rotated") for e in dups))
 
     def test_total_streak_backs_off_instead_of_burning_calls(self):
         good = fake_question(primary_category="Genel", target_subcategory="Genel", visual_question=False)

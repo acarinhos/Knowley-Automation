@@ -802,6 +802,9 @@ def run_generation(
                         rotated = dup_streak[streak_key] >= dup_max
                         if rotated:
                             dup_streak[streak_key] = 0
+                            # visual mode: the 10-slot visual schedule peeks credit_queue[:10]; reordering would break it
+                            rotated = not options.visual_questions_enabled
+                        if rotated:
                             for i, queued in enumerate(credit_queue):
                                 if queued is algorithm_target:
                                     credit_queue.append(credit_queue.pop(i))
