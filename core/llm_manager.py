@@ -464,11 +464,21 @@ _CLAUDE_ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "C
                     "HOMEPATH", "USERNAME", "USERDOMAIN", "TEMP", "TMP", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "TERM"}
 
 
-def _valid_claude_model(name: str) -> bool:
+def _valid_claude_model(name: str, env_name: str = "CLAUDE_MODELS") -> bool:
     ok = bool(re.match(r"^[A-Za-z0-9][\w.\-:/]*$", name))
     if not ok:
-        logger.warning("CLAUDE_MODELS içinde geçersiz model adı yok sayıldı: %r", name)
+        logger.warning("%s içinde geçersiz model adı yok sayıldı: %r", env_name, name)
     return ok
+
+
+# Translation-only models that failed (retired / rejected flag): skipped process-wide until the retry time passes.
+_BAD_TRANSLATION_MODELS: Dict[str, float] = {}
+_WARNED_TRANSLATION_MODELS: set = set()
+_TRANSLATION_MODEL_FAILS: Dict[str, int] = {}  # consecutive generic failures per translation model
+_BAD_TRANSLATION_LOCK = threading.Lock()
+_MODEL_SPECIFIC_ERROR_RE = re.compile(
+    r"not found|invalid model|unknown (?:option|model)|unrecognized (?:option|argument)|--effort|may not exist|does not exist"
+    r"|issue with the selected model", re.I)
 
 
 def claude_cmd() -> Optional[str]:
@@ -607,7 +617,8 @@ def _warn_if_context_bloat(usage: Dict[str, Any], prompt_chars: int) -> None:
 
 
 def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: float,
-                   usage_out: Optional[Dict[str, Any]] = None, effort: Optional[str] = None) -> str:
+                   usage_out: Optional[Dict[str, Any]] = None, effort: Optional[str] = None,
+                   no_thinking: bool = False) -> str:
     """One headless `claude -p` call: prompt via stdin, no tools/session/slash commands, neutral cwd, tree kill on timeout."""
     argv = [claude_cmd() or "claude", "-p", "--model", model, "--tools", "", "--no-session-persistence",
             "--disable-slash-commands", "--output-format", "json"]
@@ -625,9 +636,12 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
         argv += ["--effort", effort.casefold()]  # fewer thinking tokens; skipped silently on CLIs without the flag
     if system_prompt:
         argv += ["--system-prompt", system_prompt]
+    child_env = _claude_child_env()
+    if no_thinking:  # measured: adaptive thinking was ~half of a translation call's output tokens (haiku)
+        child_env.update(MAX_THINKING_TOKENS="0", CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING="1")
     with tempfile.TemporaryDirectory() as tmp:
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                encoding="utf-8", env=_claude_child_env(), cwd=tmp, start_new_session=os.name != "nt")
+                                encoding="utf-8", env=child_env, cwd=tmp, start_new_session=os.name != "nt")
         try:
             out, err = proc.communicate(user_prompt + "\n\nRespond with a single valid JSON object only.", timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -646,6 +660,7 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             usage_out.update(
                 input_tokens=sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
                 output_tokens=int(usage.get("output_tokens") or 0),
+                thinking_tokens=int((usage.get("output_tokens_details") or {}).get("thinking_tokens") or 0),
                 cost_usd=float(wrapper.get("total_cost_usd") or 0.0),
                 stop_reason=wrapper.get("stop_reason"),
             )
@@ -819,12 +834,15 @@ class MultiLLMManager:
         input_tokens: int = 0,
         output_tokens: int = 0,
         headers: Optional[Dict[str, Any]] = None,
+        thinking_tokens: int = 0,
     ) -> None:
         with self._lock:
             state = self.usage.setdefault(provider, {})
             state["requests"] = int(state.get("requests", 0)) + 1
             state["input_tokens"] = int(state.get("input_tokens", 0)) + int(input_tokens or 0)
             state["output_tokens"] = int(state.get("output_tokens", 0)) + int(output_tokens or 0)
+            if provider == "claude":
+                state["thinking_tokens"] = int(state.get("thinking_tokens", 0)) + int(thinking_tokens or 0)
             state["last_model"] = model
             state["last_error"] = None
             if headers:
@@ -1103,9 +1121,23 @@ class MultiLLMManager:
                      fast: bool = False) -> str:
         effort = (os.getenv("CLAUDE_TRANSLATION_EFFORT", "low") if fast else os.getenv("CLAUDE_GENERATION_EFFORT", "")).strip()
         effort_kw = {"effort": effort} if effort else {}
+        if fast and os.getenv("CLAUDE_TRANSLATION_THINKING", "").strip().casefold() not in {"1", "true", "yes", "on"}:
+            effort_kw["no_thinking"] = True  # translation needs no reasoning; CLAUDE_TRANSLATION_THINKING=1 restores it
         last_error: Optional[Exception] = None
         timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
-        for model_name in self.claude_models:
+        models = self.claude_models
+        translation_models: List[str] = []
+        # OPT-IN only (default: none -> normal claude_models, i.e. haiku = Haiku 5.5). claude-haiku-4-5 honours the thinking-off
+        # switches (~-36% output tokens) but costs 10x per token ($1/$5 vs $0.10/$0.50 per M): measured cost/question ~5x higher.
+        if fast:
+            now = time.monotonic()
+            with _BAD_TRANSLATION_LOCK:
+                translation_models = [m for m in _csv_env("CLAUDE_TRANSLATION_MODELS", [])
+                                      if _valid_claude_model(m, "CLAUDE_TRANSLATION_MODELS")
+                                      and m not in self.claude_models and _BAD_TRANSLATION_MODELS.get(m, 0.0) <= now]
+            models = translation_models + list(models)
+        ordered = list(dict.fromkeys(models))
+        for model_name in ordered:
             try:
                 for attempt in (0, 1):  # an unparsable answer is retried once on the same provider
                     started = time.monotonic()
@@ -1127,14 +1159,19 @@ class MultiLLMManager:
                         state = self.usage["claude"]
                         state["cost_usd"] = round(float(state.get("cost_usd", 0.0)) + float(usage.get("cost_usd") or 0), 6)
                     if parsed:
-                        self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0))
+                        with _BAD_TRANSLATION_LOCK:
+                            _TRANSLATION_MODEL_FAILS.pop(model_name, None)
+                        self._record_success("claude", model_name, usage.get("input_tokens", 0), usage.get("output_tokens", 0),
+                                             thinking_tokens=usage.get("thinking_tokens") or 0)
                     else:
                         with self._lock:
                             state["input_tokens"] = int(state.get("input_tokens", 0)) + int(usage.get("input_tokens") or 0)
                             state["output_tokens"] = int(state.get("output_tokens", 0)) + int(usage.get("output_tokens") or 0)
-                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s parse_ok=%s deneme=%d",
+                            state["thinking_tokens"] = int(state.get("thinking_tokens", 0)) + int(usage.get("thinking_tokens") or 0)
+                    logger.info("CLAUDE çağrısı: model=%s süre=%.1fs slot_bekleme=%.1fs giriş=%s çıkış=%s düşünme=%s maliyet=$%.4f parse_ok=%s deneme=%d",
                                 model_name, time.monotonic() - started, slot_wait, usage.get("input_tokens"),
-                                usage.get("output_tokens"), parsed, attempt + 1)
+                                usage.get("output_tokens"), usage.get("thinking_tokens") or 0,
+                                float(usage.get("cost_usd") or 0), parsed, attempt + 1)
                     if parsed:
                         break
                     if usage.get("stop_reason") == "max_tokens":
@@ -1147,6 +1184,24 @@ class MultiLLMManager:
                 last_error = exc
                 if _is_timeout_error(exc) or getattr(exc, "truncated", False):
                     break
+                if model_name in translation_models and isinstance(exc, ClaudeCLIError) and not exc.reason:
+                    # Skip the model for a while only on a model-specific error (retired / flag rejected) or the 2nd
+                    # consecutive generic failure; a single transient failure (exit!=0, empty output, 529) never excludes it.
+                    retry = _float_env("CLAUDE_TRANSLATION_MODEL_RETRY_SECONDS", 1800.0)
+                    with _BAD_TRANSLATION_LOCK:
+                        fails = _TRANSLATION_MODEL_FAILS.get(model_name, 0) + 1
+                        _TRANSLATION_MODEL_FAILS[model_name] = fails
+                        exclude = fails >= 2 or bool(_MODEL_SPECIFIC_ERROR_RE.search(str(exc)))
+                        if exclude:
+                            _BAD_TRANSLATION_MODELS[model_name] = time.monotonic() + retry
+                            _TRANSLATION_MODEL_FAILS.pop(model_name, None)
+                        first = exclude and model_name not in _WARNED_TRANSLATION_MODELS
+                        if first:
+                            _WARNED_TRANSLATION_MODELS.add(model_name)
+                    if first:
+                        nxt = ordered[ordered.index(model_name) + 1:][:1]
+                        logger.warning("Çeviri modeli %s kullanılamıyor (%s), %s'ye düşülüyor; düşünme token'ları geri açık olabilir "
+                                       "(%.0f sn sonra yeniden denenecek).", model_name, str(exc)[:120], nxt[0] if nxt else "—", retry)
         if last_error:
             raise ProviderCallError("Claude", last_error) from last_error
         raise RuntimeError("Claude modellerinin hiçbirine erişilemedi.")
@@ -1257,11 +1312,14 @@ class MultiLLMManager:
         response_schema: Optional[Dict[str, Any]] = None,
         max_output_tokens: Optional[int] = None,
         fast: bool = False,
+        provider_prompts: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        """``fast``: latency-sensitive side calls (translation) skip providers that timed out
+        """``provider_prompts``: per-provider replacement user prompt (compact translation format for claude only).
+        ``fast``: latency-sensitive side calls (translation) skip providers that timed out
         recently and cap NVIDIA/Cohere per-call timeouts; generation never sets it."""
         errors: List[str] = []
         provider_errors: Dict[str, str] = {}
+        base_user_prompt = user_prompt
         # Only forwarded when set (translation calls), so generation is unchanged.
         token_kwargs = {"max_output_tokens": max_output_tokens} if max_output_tokens else {}
         # Health-ordered provider selection (replaces blind rotation).
@@ -1292,6 +1350,7 @@ class MultiLLMManager:
                 provider_errors.setdefault(provider, self.usage.get(provider, {}).get("last_error") or "cooldown")
                 continue
             call_started = time.monotonic()
+            user_prompt = (provider_prompts or {}).get(provider, base_user_prompt)
             try:
                 if provider == "groq":
                     raw = self._call_groq(system_prompt, user_prompt, **token_kwargs)

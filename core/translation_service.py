@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import unicodedata
 import uuid
@@ -144,6 +145,29 @@ def _env_int(name: str, default: int) -> int:
 def _llm_batch_size(explicit: Optional[int] = None) -> int:
     """Languages per LLM translation call (env TRANSLATION_LLM_BATCH_SIZE, default 8)."""
     return max(1, int(explicit)) if explicit else _env_int("TRANSLATION_LLM_BATCH_SIZE", 7)
+
+
+# Output-token weight per language (measured, haiku, 7-language batch: Latin ~310 tokens/language,
+# zh/ja/ko/ar/hi/th/bn ~975); Cyrillic/Greek/Vietnamese ~1.6 is an unmeasured estimate.
+_HEAVY_SCRIPT_LANGUAGES = frozenset({"zh", "zh-TW", "ja", "ko", "ar", "fa", "ur", "he", "hi", "bn", "th"})
+_MEDIUM_SCRIPT_LANGUAGES = frozenset({"ru", "uk", "el", "vi"})
+
+
+def _balanced_batches(languages: Sequence[str], batch_size: int) -> list[list[str]]:
+    """Same number of batches as plain slicing, but token-heavy scripts spread evenly (lower max-batch latency)."""
+    languages = list(languages)
+    count = -(-len(languages) // batch_size)
+    weight = lambda lang: 3.0 if lang in _HEAVY_SCRIPT_LANGUAGES else 1.6 if lang in _MEDIUM_SCRIPT_LANGUAGES else 1.0
+    if not any(lang in _HEAVY_SCRIPT_LANGUAGES or lang in _MEDIUM_SCRIPT_LANGUAGES for lang in languages):
+        return [languages[start : start + batch_size] for start in range(0, len(languages), batch_size)]
+    batches: list[list[str]] = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for lang in sorted(languages, key=lambda item: -weight(item)):  # stable: ties keep input order
+        open_batches = [i for i in range(count) if len(batches[i]) < batch_size]
+        target = min(open_batches, key=lambda i: loads[i])
+        batches[target].append(lang)
+        loads[target] += weight(lang)
+    return batches
 
 
 def _translation_max_tokens(languages: int, items: int = 1) -> int:
@@ -532,11 +556,11 @@ def _translation_map_from_response(
         if all(str(item_id) in data and isinstance(data[str(item_id)], Mapping) for item_id in item_ids):
             return {str(item_id): data[str(item_id)] for item_id in item_ids}
         return None
-    if any(language in data and isinstance(data[language], Mapping) for language in target_languages):
+    if any(language in data and isinstance(data[language], (Mapping, list, tuple)) for language in target_languages):
         return {
             language: data[language]
             for language in target_languages
-            if language in data and isinstance(data[language], Mapping)
+            if language in data and isinstance(data[language], (Mapping, list, tuple))
         }
     return None
 
@@ -548,6 +572,7 @@ def _generate_translation_response(
     target_languages: Sequence[str],
     *,
     item_ids: Optional[Sequence[str]] = None,
+    provider_prompts: Optional[Mapping[str, str]] = None,
 ) -> Tuple[Mapping[str, Any], Mapping[str, Any]]:
     """Rotate past providers that return valid JSON in the wrong shape."""
     provider_count = len(getattr(llm_manager, "providers", ()) or ())
@@ -565,6 +590,7 @@ def _generate_translation_response(
                 len(target_languages), len(item_ids) if item_ids else 1
             ),
             fast=True,
+            **({"provider_prompts": dict(provider_prompts)} if provider_prompts else {}),
         )
         if isinstance(data, Mapping):
             provider = str(data.get("_provider") or "LLM").upper()
@@ -597,83 +623,216 @@ def _generate_translation_response(
     )
 
 
+def _compact_translation_enabled(llm_manager: Any) -> bool:
+    """TRANSLATION_COMPACT: 1 force, auto = only when the primary is the Claude CLI, default 0 (measured: no net saving once failed-JSON retries are counted)."""
+    mode = os.getenv("TRANSLATION_COMPACT", "0").strip().casefold()
+    if mode in {"1", "true", "yes", "on"}:
+        return True
+    return mode == "auto" and getattr(llm_manager, "primary_provider", None) == "claude"
+
+
+def _slot_prefix(index: int) -> str:
+    """Opaque 1-based position tag; letter tags ("q|") got translated by the model ("frage|") in long batches."""
+    return f"{index + 1}|"
+
+
+def _compact_slots(source: Mapping[str, Any]) -> list[str]:
+    """Positional array layout for one language: only the fields the source actually has."""
+    slots = ["question", "option_A", "option_B", "option_C", "option_D", "explanation", "filter_tag"]
+    slots += [f for f in ("hint", "distractor_trap_note", "keyword", "simplified_question") if source[f]]
+    if source["clarified_options"]:
+        slots += [f"clarified_{letter}" for letter in "ABCD"]
+    if source["binary_fallback"]:
+        slots.append("binary_statement")
+    return slots
+
+
+def _expand_compact(values: Any, slots: Sequence[str], source: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Map a compact per-language array back to the verbose schema; None when the array is malformed."""
+    if not isinstance(values, (list, tuple)) or len(values) != len(slots):
+        return None  # a shifted/short array must never be mapped to the wrong fields
+    by_slot: Dict[str, str] = {}
+    for index, (slot, value) in enumerate(zip(slots, values)):
+        prefix = _slot_prefix(index)  # self-labelled: a swapped/skipped/shifted slot fails here, not silently
+        if not isinstance(value, str) or not value.startswith(prefix):
+            return None
+        by_slot[slot] = value[len(prefix):]
+    content: Dict[str, Any] = {
+        "question": by_slot["question"],
+        "options": {letter: by_slot[f"option_{letter}"] for letter in "ABCD"},
+    }
+    content.update({k: v for k, v in by_slot.items() if k in ("explanation", "filter_tag", "hint", "distractor_trap_note", "keyword", "simplified_question")})
+    if "clarified_A" in by_slot:
+        content["clarified_options"] = {letter: by_slot[f"clarified_{letter}"] for letter in "ABCD"}
+    if "binary_statement" in by_slot:
+        content["binary_fallback"] = {"statement": by_slot["binary_statement"], "is_true": source["binary_fallback"]["is_true"]}
+    return content
+
+
+# Same underscore rule as generator.normalize_blank_marker ('_ _ _' too), plus CJK/ellipsis forms models produce.
+_BLANK_RE = re.compile(r"_(?:\s*_){2,}")  # a blank in the SOURCE is only ever an underscore run
+_ALT_BLANK_RE = re.compile(r"＿(?:\s*＿){2,}|…{2,}|⋯{2,}")  # CJK/ellipsis stand-ins, accepted in the TARGET only
+_QUOTE_CHARS = "\"“”„«»「」『』"
+_soft_state = threading.local()  # {lang: (normalized, reasons)} of the translation group running in this thread, else None
+
+
+def _untranslated(text: str, source_text: str) -> bool:
+    """Target text identical to the source; exempt short (<=8 words), mostly non-letter, quoted or Title-Cased-title texts."""
+    text = text.strip()
+    if text.casefold() != source_text.strip().casefold():
+        return False
+    compact = "".join(text.split())
+    if len(text.split()) <= 8 or sum(c.isalpha() for c in compact) < len(compact) / 2 or any(c in text for c in _QUOTE_CHARS):
+        return False
+    return not re.search(r"(?:\b[A-ZÀ-Ý]\w*\s+){2}[A-ZÀ-Ý]\w*", text)  # 3+ consecutive Capitalized words: a title/name
+
+
+def _normalize_translation(
+    content: Mapping[str, Any], source: Mapping[str, Any], why: Optional[list] = None,
+    lang: Optional[str] = None, source_language: Optional[str] = None, soft: Optional[list] = None,
+) -> Optional[Dict[str, Any]]:
+    """Clean one language's answer and require every field the source has.
+
+    HARD failures return None (reason appended to ``why``): the language is treated as omitted and repaired.
+    SOFT findings (untranslated question/explanation, collapsed options) are appended to ``soft`` and the
+    normalized content is still returned; the caller decides (repair once, then accept with a warning)."""
+    def fail(reason: str) -> None:
+        if why is not None:
+            why.append(reason)
+        return None
+
+    normalized = _clean_content(content, source["filter_tag"])
+    if not normalized["question"] or any(not value for value in normalized["options"].values()):
+        return fail("question/options empty")
+    if any(source[field] and not normalized[field] for field in ("hint", "distractor_trap_note", "keyword")):
+        return fail("hint/trap/keyword empty")
+    if source["simplified_question"] and not normalized["simplified_question"]:
+        return fail("simplified_question empty")
+    if source["clarified_options"] and any(
+        not (normalized["clarified_options"] or {}).get(letter) for letter in "ABCD"
+    ):
+        return fail("clarified_options incomplete")
+    if source["binary_fallback"]:
+        binary = normalized.get("binary_fallback")
+        if not isinstance(binary, Mapping) or not binary.get("statement"):
+            return fail("binary statement empty")
+        normalized["binary_fallback"] = {
+            "statement": str(binary["statement"]).strip(),
+            "is_true": source["binary_fallback"]["is_true"],
+        }
+    if source["explanation"] and not normalized["explanation"]:
+        return fail("explanation empty")  # never substitute the source-language explanation
+    if _BLANK_RE.search(source["question"]):  # fill_blank: marker must survive; normalise to the canonical form
+        question, count = _BLANK_RE.subn("_____", normalized["question"])
+        if not count:  # stand-in only when no underscore marker exists; genuine ellipses elsewhere are left alone
+            question, count = _ALT_BLANK_RE.subn("_____", normalized["question"], count=1)
+        if not count:
+            return fail("fill-in-the-blank marker lost")
+        normalized["question"] = question
+    if soft is not None:
+        if lang and source_language and re.split(r"[-_]", lang)[0].casefold() != re.split(r"[-_]", source_language)[0].casefold():
+            if _untranslated(normalized["question"], source["question"]):
+                soft.append("question identical to source (not translated)")
+            if source["explanation"] and _untranslated(normalized["explanation"], source["explanation"]):
+                soft.append("explanation identical to source (not translated)")
+        src_opts = {v.casefold() for v in source["options"].values()}
+        # true_false is padded to A-D with duplicate options (_pad_binary_options): only genuinely 4-distinct sources are checked.
+        if len(src_opts) == 4 and len({v.casefold() for v in normalized["options"].values()}) < 4:
+            soft.append("options collapsed to duplicates (cognates/synonyms possible)")
+    return normalized
+
+
 def _llm_translate(
     source_content: Mapping[str, Any],
     source_language: str,
     target_languages: Sequence[str],
     llm_manager: Any,
+    compact: Optional[bool] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], str, list[str]]:
+    """``compact=False`` forces the verbose format (repair rounds); None = per TRANSLATION_COMPACT."""
     source = _clean_content(source_content, "trivia")
     targets = [lang for lang in dict.fromkeys(target_languages) if lang != source_language]
     if not targets:
         return {}, "LLM", []
+    if compact is None:
+        compact = _compact_translation_enabled(llm_manager)
+    slots = _compact_slots(source) if compact else []
+    task = (
+        "Translate the multiple-choice trivia item without changing its facts, "
+        "meaning, correct answer, or A/B/C/D option positions. Translate any non-empty "
+        "hint, distractor note, keyword, and binary fallback statement. Translate the simplified "
+        "question and clarified A-D options too, preserving answer mappings. Preserve binary truth value. Return only JSON."
+    )
     response_schema = _translation_response_schema(
         {lang: _translation_content_schema() for lang in targets}
     )
-    prompt = json.dumps(
-        {
-            "task": (
-                "Translate the multiple-choice trivia item without changing its facts, "
-                "meaning, correct answer, or A/B/C/D option positions. Translate any non-empty "
-                "hint, distractor note, keyword, and binary fallback statement. Translate the simplified "
-                "question and clarified A-D options too, preserving answer mappings. Preserve binary truth value. Return only JSON."
-            ),
-            "source_language": source_language,
-            "target_languages": {
-                lang: LANGUAGE_CODE_TO_NAME.get(lang, lang) for lang in targets
-            },
-            "correct_option": "Preserve the source option order exactly.",
-            "output_shape": (
-                'Return exactly this structure: {"translations": {"locale-code": '
-                '{"question": "...", "options": {"A": "...", "B": "...", '
-                '"C": "...", "D": "..."}, "explanation": "...", '
-                '"filter_tag": "...", "hint": "...", "distractor_trap_note": "...", '
-                '"keyword": "...", "binary_fallback": {"statement": "...", "is_true": true}, '
-                '"simplified_question": "...", "clarified_options": {"A": "...", "B": "...", "C": "...", "D": "..."}}}}. '
-                'Omit binary_fallback when absent; preserve its boolean when present. The top-level "translations" key is required.'
-            ),
-            "source_content": source,
-        },
-        ensure_ascii=False,
+    verbose_shape = (
+        'Return exactly this structure: {"translations": {"locale-code": '
+        '{"question": "...", "options": {"A": "...", "B": "...", '
+        '"C": "...", "D": "..."}, "explanation": "...", '
+        '"filter_tag": "...", "hint": "...", "distractor_trap_note": "...", '
+        '"keyword": "...", "binary_fallback": {"statement": "...", "is_true": true}, '
+        '"simplified_question": "...", "clarified_options": {"A": "...", "B": "...", "C": "...", "D": "..."}}}}. '
+        'Omit binary_fallback when absent; preserve its boolean when present. The top-level "translations" key is required.'
     )
+    compact_shape = (
+        'Return minified single-line JSON with no spaces or indentation: {"translations": {"locale-code": [...]}}. '
+        f"Each locale value is an array of exactly {len(slots)} strings, one per field in this order: {json.dumps(slots)}. "
+        'Element i (counting from 1) must be the number i, a pipe, then the translated text, e.g. "1|..." then "2|..."; '
+        "the number and pipe stay digits and are never translated. "
+        "Every requested locale key must appear exactly once; never omit a language or leave a slot empty. "
+        'The top-level "translations" key is required.'
+    )
+
+    def render(output_shape: str) -> str:
+        return json.dumps(
+            {
+                "task": task,
+                "source_language": source_language,
+                "target_languages": {lang: LANGUAGE_CODE_TO_NAME.get(lang, lang) for lang in targets},
+                "correct_option": "Preserve the source option order exactly.",
+                "output_shape": output_shape,
+                "source_content": source,
+            },
+            ensure_ascii=False,
+        )
+
+    prompt = render(verbose_shape)  # every provider except the Claude CLI gets the verbose prompt
+    provider_prompts = {"claude": render(compact_shape)} if compact else None
     data, translations = _generate_translation_response(
         llm_manager,
         prompt,
         response_schema,
         targets,
+        provider_prompts=provider_prompts,
     )
     result: Dict[str, Dict[str, Any]] = {}
     missing: list[str] = []
     for lang in targets:
         content = translations.get(lang)
-        if not isinstance(content, Mapping):
-            missing.append(lang)
-            continue
-        normalized = _clean_content(content, source["filter_tag"])
-        if not normalized["question"] or any(not value for value in normalized["options"].values()):
-            missing.append(lang)
-            continue
-        if any(source[field] and not normalized[field] for field in ("hint", "distractor_trap_note", "keyword")):
-            missing.append(lang)
-            continue
-        if source["simplified_question"] and not normalized["simplified_question"]:
-            missing.append(lang)
-            continue
-        if source["clarified_options"] and any(
-            not (normalized["clarified_options"] or {}).get(letter) for letter in "ABCD"
-        ):
-            missing.append(lang)
-            continue
-        if source["binary_fallback"]:
-            binary = normalized.get("binary_fallback")
-            if not isinstance(binary, Mapping) or not binary.get("statement"):
+        if isinstance(content, (list, tuple)):  # compact answer (also accepted from a provider that ignored the prompt)
+            slots = slots or _compact_slots(source)
+            content = _expand_compact(content, slots, source)
+        why: list = []
+        soft: list = []
+        normalized = (_normalize_translation(content, source, why, lang, source_language, soft)
+                      if isinstance(content, Mapping) else None)
+        store = getattr(_soft_state, "groups", None)
+        if normalized is not None and soft:
+            if store is None:  # no repair pipeline around this call: never lose the language over a soft finding
+                logger.warning("Translation for %s accepted with warning: %s", lang, "; ".join(soft))
+            else:  # the group runner repairs once, then accepts the latest candidate
+                store[lang] = (normalized, soft)
                 missing.append(lang)
+                logger.info("Translation for %s suspicious (%s); will repair once", lang, "; ".join(soft))
                 continue
-            normalized["binary_fallback"] = {
-                "statement": str(binary["statement"]).strip(),
-                "is_true": source["binary_fallback"]["is_true"],
-            }
-        normalized["explanation"] = normalized["explanation"] or source["explanation"]
+        if normalized is not None and store is not None:
+            store.pop(lang, None)
+        if normalized is None:
+            missing.append(lang)
+            logger.info("Translation for %s unusable: %s", lang,
+                        why[0] if why else "absent or malformed (not an object/array of the expected length)")
+            continue
         result[lang] = normalized
     provider = str(data.get("_provider") or "LLM").upper()
     return result, provider, missing
@@ -752,33 +911,14 @@ def _llm_translate_batch(
             if not isinstance(content, Mapping):
                 missing_by_source[index].append(lang)
                 continue
-            normalized = _clean_content(content, source["filter_tag"])
-            if not normalized["question"] or any(
-                not value for value in normalized["options"].values()
-            ):
+            why: list = []
+            soft: list = []
+            normalized = _normalize_translation(content, source, why, lang, source_language, soft)
+            if normalized is None:
                 missing_by_source[index].append(lang)
                 continue
-            if any(source[field] and not normalized[field] for field in ("hint", "distractor_trap_note", "keyword")):
-                missing_by_source[index].append(lang)
-                continue
-            if source["simplified_question"] and not normalized["simplified_question"]:
-                missing_by_source[index].append(lang)
-                continue
-            if source["clarified_options"] and any(
-                not (normalized["clarified_options"] or {}).get(letter) for letter in "ABCD"
-            ):
-                missing_by_source[index].append(lang)
-                continue
-            if source["binary_fallback"]:
-                binary = normalized.get("binary_fallback")
-                if not isinstance(binary, Mapping) or not binary.get("statement"):
-                    missing_by_source[index].append(lang)
-                    continue
-                normalized["binary_fallback"] = {
-                    "statement": str(binary["statement"]).strip(),
-                    "is_true": source["binary_fallback"]["is_true"],
-                }
-            normalized["explanation"] = normalized["explanation"] or source["explanation"]
+            if soft:  # soft findings never drop a language
+                logger.warning("Translation for %s (batched item %d) accepted with warning: %s", lang, index, "; ".join(soft))
             results[index][lang] = normalized
     provider = str(data.get("_provider") or "LLM").upper()
     return results, missing_by_source, provider
@@ -837,6 +977,7 @@ def _llm_translate_with_cooldown(
     source_language: str,
     target_languages: Sequence[str],
     llm_manager: Any,
+    compact: Optional[bool] = None,
 ) -> Tuple[Dict[str, Dict[str, Any]], str, list[str]]:
     """Use at most one short retry interactively; let the worker handle long waits."""
     guarded_backfill = os.getenv("GEMINI_QUOTA_GUARD", "").strip().casefold() in {"1", "true", "yes", "on"}
@@ -848,6 +989,7 @@ def _llm_translate_with_cooldown(
                 source_language,
                 target_languages,
                 llm_manager,
+                compact,
             )
         except Exception as exc:
             retry_after = getattr(exc, "retry_after", None)
@@ -944,6 +1086,7 @@ def translate_localized_content_batch(
                     source_language,
                     missing,
                     llm_manager,
+                    False,
                 )
                 results[start + offset].update(retry_result)
                 if retry_provider not in providers:
@@ -1048,10 +1191,7 @@ def translate_localized_content(
     fallback_providers.extend(done_before.get("providers", []))
     azure_failed_targets = [lang for lang in azure_failed_targets if lang not in done_before.get("result", {})]
     batch_size = _llm_batch_size(llm_batch_size)
-    batches = [
-        azure_failed_targets[start : start + batch_size]
-        for start in range(0, len(azure_failed_targets), batch_size)
-    ]
+    batches = _balanced_batches(azure_failed_targets, batch_size)
 
     def _run_translation_group(languages: list[str]) -> Tuple[Dict[str, Dict[str, Any]], list[str], list[str]]:
         """One LLM call; binary-split on failure, then repair omitted languages."""
@@ -1062,10 +1202,10 @@ def translate_localized_content(
             if name not in group_providers:
                 group_providers.append(name)
 
-        def translate_split(langs: list[str]) -> list[str]:
+        def translate_split(langs: list[str], compact: Optional[bool] = None) -> list[str]:
             try:
                 partial, provider, missing = _llm_translate_with_cooldown(
-                    source, source_language, langs, llm_manager
+                    source, source_language, langs, llm_manager, compact
                 )
             except Exception as batch_error:
                 if getattr(batch_error, "retry_after", None) is not None or len(langs) == 1:
@@ -1076,7 +1216,7 @@ def translate_localized_content(
                     str(batch_error)[:180],
                 )
                 mid = len(langs) // 2
-                return translate_split(langs[:mid]) + translate_split(langs[mid:])
+                return translate_split(langs[:mid], False) + translate_split(langs[mid:], False)  # failed batch: verbose retry
             group_result.update(partial)
             add_provider(provider)
             if missing:
@@ -1087,25 +1227,55 @@ def translate_localized_content(
                 )
             return list(missing)
 
-        pending_languages = list(dict.fromkeys(translate_split(languages)))
-        if pending_languages:
-            repair_batch_sizes = list(dict.fromkeys(
-                size for size in (len(pending_languages), min(3, len(pending_languages)), 1)
-                if size > 0
-            ))
-            for repair_batch_size in repair_batch_sizes:
-                next_pending: list[str] = []
-                for retry_start in range(0, len(pending_languages), repair_batch_size):
-                    repair_languages = pending_languages[retry_start : retry_start + repair_batch_size]
-                    retry_result, retry_provider, still_missing = _llm_translate_with_cooldown(
-                        source, source_language, repair_languages, llm_manager
-                    )
-                    group_result.update(retry_result)
-                    add_provider(retry_provider)
-                    next_pending.extend(still_missing)
-                pending_languages = list(dict.fromkeys(next_pending))
-                if not pending_languages:
-                    break
+        # HARD failures (empty fields, lost blank marker) stay pending through every repair round and, if they never
+        # resolve, raise TranslationIncompleteError for the whole question (worker stops the run) -- unchanged behaviour.
+        # SOFT findings (see _normalize_translation) get exactly one repair round, then the latest candidate is accepted
+        # with a WARNING, so they can never reach TranslationIncompleteError.
+        soft_candidates: Dict[str, Any] = {}
+
+        def accept_soft(pending: list[str]) -> list[str]:
+            kept = []
+            for lang in pending:
+                candidate = soft_candidates.pop(lang, None)
+                if candidate is None:
+                    kept.append(lang)
+                    continue
+                group_result[lang] = candidate[0]
+                logger.warning("Translation for %s accepted after repair with warning: %s", lang, "; ".join(candidate[1]))
+            return kept
+
+        _soft_state.groups = soft_candidates
+        try:
+            pending_languages = list(dict.fromkeys(translate_split(languages)))
+            repair_rounds = 0
+            if pending_languages:
+                repair_batch_sizes = list(dict.fromkeys(
+                    size for size in (len(pending_languages), min(3, len(pending_languages)), 1)
+                    if size > 0
+                ))
+                for repair_batch_size in repair_batch_sizes:
+                    next_pending: list[str] = []
+                    for retry_start in range(0, len(pending_languages), repair_batch_size):
+                        repair_languages = pending_languages[retry_start : retry_start + repair_batch_size]
+                        try:
+                            retry_result, retry_provider, still_missing = _llm_translate_with_cooldown(
+                                source, source_language, repair_languages, llm_manager, False  # repair: verbose format only
+                            )
+                        except Exception:
+                            if all(lang in soft_candidates for lang in repair_languages):
+                                still_missing, retry_result, retry_provider = repair_languages, {}, None
+                            else:
+                                raise
+                        group_result.update(retry_result)
+                        if retry_provider:
+                            add_provider(retry_provider)
+                        next_pending.extend(still_missing)
+                    repair_rounds += 1
+                    pending_languages = accept_soft(list(dict.fromkeys(next_pending)))
+                    if not pending_languages:
+                        break
+        finally:
+            _soft_state.groups = None
         return group_result, group_providers, pending_languages
 
     def keep_finished(finished: list) -> None:
@@ -1159,4 +1329,5 @@ def translate_localized_content(
                 fallback_providers.append(name)
     if azure_result:
         fallback_providers.insert(0, "AZURE_TRANSLATOR")
+    result = {lang: result[lang] for lang in (source_language, *targets) if lang in result}  # batches are no longer contiguous
     return result, "+".join(fallback_providers)

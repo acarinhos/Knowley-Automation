@@ -17,7 +17,7 @@ LANGS = ["en"] + [f"l{i:02d}" for i in range(20)]
 
 
 def _llm_fake(seen):
-    def fake(source, source_language, langs, manager):
+    def fake(source, source_language, langs, manager, compact=None):
         seen.extend(langs)
         return {lang: {"question": lang} for lang in langs}, "P", []
 
@@ -184,6 +184,17 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(data["_provider"], "claude")
         self.assertEqual(run.call_args.args[2], "haiku")  # cheapest model first
+
+    def test_provider_prompts_override_applies_only_to_that_provider(self):
+        manager = self.manager("claude,groq", True)
+        manager.providers = ["groq", "claude"]
+        seen = {}
+        manager._health_ordered_providers = lambda: ["groq", "claude"]
+        manager._call_groq = lambda system, user, **kw: seen.setdefault("groq", user) and "not json"
+        manager._call_claude = lambda system, user, **kw: seen.setdefault("claude", user) and '{"ok": true}'
+        data = manager.generate_trivia("s", "VERBOSE", provider_prompts={"claude": "COMPACT"})
+        self.assertEqual(seen, {"groq": "VERBOSE", "claude": "COMPACT"})
+        self.assertTrue(data["ok"])
 
     def test_claude_cmd_finds_claude_data_install(self):
         lm._discover_claude.cache_clear()
@@ -404,6 +415,29 @@ class ClaudeProviderTests(unittest.TestCase):
                 os.environ.pop("CLAUDE_GENERATION_EFFORT", None) if "CLAUDE_GENERATION_EFFORT" not in env else None
                 manager._call_claude("s", "u", fast=fast)
             self.assertEqual(run.call_args.kwargs.get("effort"), expected, (fast, env))
+
+    def test_translation_calls_disable_thinking_via_child_env(self):
+        manager = self.manager("claude", True)
+        for fast, env, expected in ((True, {}, True), (True, {"CLAUDE_TRANSLATION_THINKING": "1"}, False), (False, {}, False)):
+            with patch.dict(os.environ, env), patch.object(lm, "run_claude_cli", return_value='{"a": 1}') as run:
+                manager._call_claude("s", "u", fast=fast)
+            self.assertEqual(bool(run.call_args.kwargs.get("no_thinking")), expected, (fast, env))
+        proc = MagicMock(returncode=0)
+        proc.communicate.return_value = ('{"a": 1}', "")
+        for flag in (True, False):
+            with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "Popen", return_value=proc) as popen,                  patch.object(lm, "_claude_isolation_flags", return_value=lm._ISOLATION_FLAGS):
+                lm.run_claude_cli("", "u", "haiku", 5, no_thinking=flag)
+            child_env = popen.call_args.kwargs["env"]
+            self.assertEqual(child_env.get("MAX_THINKING_TOKENS"), "0" if flag else None)
+            self.assertEqual(child_env.get("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING"), "1" if flag else None)
+
+    def test_translation_model_override_is_opt_in(self):
+        manager = self.manager("claude", True)
+        for fast, env, expected in ((True, {}, "haiku"), (True, {"CLAUDE_TRANSLATION_MODELS": "claude-haiku-4-5"}, "claude-haiku-4-5"),
+                                    (False, {}, "haiku")):
+            with patch.dict(os.environ, env), patch.object(lm, "run_claude_cli", return_value='{"a": 1}') as run:
+                manager._call_claude("s", "u", fast=fast)
+            self.assertEqual(run.call_args.args[2], expected, (fast, env))
 
     def test_context_bloat_warns_once(self):
         lm._claude_context_warned = False
