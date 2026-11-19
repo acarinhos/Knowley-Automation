@@ -20,7 +20,8 @@ QUARANTINE_COLLECTION = "quarantine_questions"
 SEVERE, SOFT = "severe", "soft"
 DIFFICULTY_LABELS = ("Kolay", "Orta", "Zor")
 # shortcut: placeholder list is conservative (real questions may legitimately mention "placeholder"); extend with evidence
-_PLACEHOLDER = re.compile(r"_probe|lorem ipsum|(?-i:\bTODO\b|\bTBD\b)|\{\{|\}\}|\[placeholder\]|<(?:question|option|soru|se[cç]enek)[^>]*>", re.I)
+_PLACEHOLDER = re.compile(r"_probe|lorem ipsum|(?-i:\bTODO\b|\bTBD\b)|\[placeholder\]|<(?:question|option|soru|se[cç]enek)[^>]*>", re.I)
+_TEMPLATE_BRACES = re.compile(r"\{\{|\}\}")  # soft only: LaTeX / set notation uses braces legitimately
 _TEXT_FIELDS = ("question", "explanation", "simplified_question")
 
 
@@ -63,11 +64,20 @@ def _taxonomy() -> Tuple[Set[str], Set[str], Set[str]]:
     return cats, subs, countries
 
 
+def clear_taxonomy_cache() -> None:
+    """Reload the taxonomy after the sheet snapshot or config changed (long-running UI process)."""
+    _taxonomy.cache_clear()
+
+
 def _letters(question_type: str) -> str:
     return "AB" if question_type == TRUE_FALSE else "ABCD"
 
 
-def validate_question(doc: Mapping[str, Any], question_type: Optional[str] = None) -> Tuple[bool, List[Issue]]:
+def validate_question(
+    doc: Mapping[str, Any], question_type: Optional[str] = None, *, pre_translation: bool = False
+) -> Tuple[bool, List[Issue]]:
+    """pre_translation=True: cheap source-language check run before translation/image upload (skips the checks that
+    only make sense on the final document: taxonomy, visual image, declared languages)."""
     qtype = question_type or doc.get("question_type") or MULTIPLE_CHOICE
     issues: List[Issue] = []
 
@@ -94,14 +104,20 @@ def validate_question(doc: Mapping[str, Any], question_type: Optional[str] = Non
     # --- taxonomy ---
     cats, subs, countries = _taxonomy()
     categories = doc.get("categories")
-    if not isinstance(categories, list) or not categories or not all(isinstance(c, str) and c.strip() for c in categories):
+    if pre_translation:
+        cats = subs = countries = set()
+    elif not isinstance(categories, list) or not categories or not all(isinstance(c, str) and c.strip() for c in categories):
         bad("missing_category", f"categories={categories!r}")
+    if pre_translation:
+        pass
     elif cats:
         for c in categories:
             if c not in cats:
                 bad("unknown_category", c)
     sub_categories = doc.get("sub_categories")
-    if not isinstance(sub_categories, list) or not sub_categories:
+    if pre_translation:
+        pass
+    elif not isinstance(sub_categories, list) or not sub_categories:
         warn("missing_subcategory", f"sub_categories={sub_categories!r}")
     elif subs:
         for s in sub_categories:
@@ -112,7 +128,7 @@ def validate_question(doc: Mapping[str, Any], question_type: Optional[str] = Non
         bad("bad_scope", f"scope={scope!r}")
     country = doc.get("target_country")
     code = str(doc.get("target_country_code") or "").strip()
-    if scope == "local" and (not country or country == "Global" or code in ("", "GL")):
+    if not pre_translation and scope == "local" and (not country or country == "Global" or code in ("", "GL")):
         bad("local_without_country", f"target_country={country!r} code={code!r}")
     if countries and country and country not in countries:
         warn("unknown_country", country)
@@ -129,7 +145,7 @@ def validate_question(doc: Mapping[str, Any], question_type: Optional[str] = Non
         warn("missing_difficulty", "no difficulty fields")
 
     # --- visual ---
-    if doc.get("is_visual_question") and not str(doc.get("question_image_url") or "").strip():
+    if not pre_translation and doc.get("is_visual_question") and not str(doc.get("question_image_url") or "").strip():
         bad("visual_without_image", "is_visual_question but no question_image_url")
 
     # --- translations ---
@@ -141,7 +157,9 @@ def validate_question(doc: Mapping[str, Any], question_type: Optional[str] = Non
     if "en" not in locales and "tr" not in locales:
         bad("missing_translations", f"neither en nor tr present: {sorted(translations)[:5]}")
     declared = doc.get("supported_languages")
-    if isinstance(declared, (list, tuple)):
+    if pre_translation:
+        pass
+    elif isinstance(declared, (list, tuple)):
         missing = [lang for lang in declared if lang not in locales]
         if missing:
             bad("missing_translations", f"declared languages without content: {missing[:6]}")
@@ -167,6 +185,8 @@ def validate_question(doc: Mapping[str, Any], question_type: Optional[str] = Non
         for fld in _TEXT_FIELDS:
             if _PLACEHOLDER.search(str(content.get(fld) or "")):
                 bad("placeholder_residue", f"{lang}.{fld}")
+            elif _TEMPLATE_BRACES.search(str(content.get(fld) or "")):
+                warn("template_braces", f"{lang}.{fld}")
         for k, text in texts.items():
             if _PLACEHOLDER.search(text):
                 bad("placeholder_residue", f"{lang}.options.{k}")
@@ -263,4 +283,22 @@ def write_quarantine(db: Any, doc: Dict[str, Any], doc_id: str, question_type: s
     except Exception as exc:
         logging.error("Karantina yazımı başarısız (soru üretim koleksiyonuna YAZILMADI): %s", exc)
         record_in_memory(doc, issues)
+    return result
+
+
+def gate_or_quarantine(
+    db: Any, doc: Dict[str, Any], doc_id: str, question_type: Optional[str], original_collection: str
+) -> Optional[QuarantineResult]:
+    """Shared pre-write gate. None = the document may be written to its production collection."""
+    if not quarantine_enabled():
+        return None
+    qtype = question_type or MULTIPLE_CHOICE
+    ok, issues = validate_question(doc, qtype)
+    for issue in issues:
+        if issue.severity != SEVERE:
+            logging.info("Soru kapısı uyarısı: %s", issue)
+    if ok:
+        return None
+    result = write_quarantine(db, doc, doc_id, qtype, original_collection, issues)
+    logging.warning("Soru karantinaya alındı (%s): %s", "yazıldı" if result.written else "YAZILAMADI", result.reason)
     return result

@@ -237,5 +237,51 @@ class RunFlowTests(unittest.TestCase):
         self.assertFalse([e for e in events if e["event"] == "quarantined"][0]["written"])
 
 
+class FollowUpTests(unittest.TestCase):
+    def test_braces_are_soft_and_cache_clear_exists(self):
+        d = doc(); d["translations"]["en"]["question"] = "What is {{x}} in set notation?"
+        ok, issues = validate_question(d, "multiple_choice")
+        self.assertTrue(ok)
+        self.assertIn("template_braces", codes(issues, "soft"))
+        gate.clear_taxonomy_cache()
+        self.assertTrue(validate_question(doc(), "multiple_choice")[0])
+
+    def test_pre_translation_check_skips_final_doc_checks_but_catches_source_defects(self):
+        d = doc(categories=["Bilim"], is_visual_question=True)
+        self.assertTrue(validate_question(d, "multiple_choice", pre_translation=True)[0])
+        d["translations"]["en"]["options"]["B"] = "Jupiter"
+        ok, issues = validate_question(d, "multiple_choice", pre_translation=True)
+        self.assertFalse(ok)
+        self.assertEqual(codes(issues), {"duplicate_options"})
+
+    def test_generator_regenerates_defective_source_before_translation(self):
+        from tests.test_dedup_gate_flow import run_generator, other_payload
+        broken = payload()
+        broken["translations"]["en"]["options"]["B"] = broken["translations"]["en"]["options"]["A"]
+        with patch.dict("os.environ", {"QUARANTINE_ENABLED": "1"}):
+            q, manager, translate, err = run_generator([broken, other_payload()], None)
+        self.assertIsNone(err)
+        self.assertEqual(manager.generate_trivia.call_count, 2)
+        self.assertEqual(translate.call_count, 1)  # the broken one never reached translation
+
+    def test_db_manager_save_is_gated_for_production_collections(self):
+        from database.db_manager import save_question_to_firestore
+        db = MagicMock()
+        db.collection.return_value.document.return_value.get.return_value.exists = False
+        with patch.dict("os.environ", {"QUARANTINE_ENABLED": "1"}):
+            self.assertFalse(save_question_to_firestore(db, bad_doc()))
+        self.assertEqual({c.args[0] for c in db.collection.call_args_list}, {"quarantine_questions"})
+
+
+class HaltTests(RunFlowTests):
+    def test_halt_reason_provider_and_halt_event(self):
+        summary, events = self.run_with([FakeModel(bad_doc()) for _ in range(40)], options(question_count=5))
+        self.assertEqual(summary["halt_reason"], "quarantine_streak")
+        self.assertTrue(any(e["event"] == "quarantine_halt" for e in events))
+        self.assertEqual([e for e in events if e["event"] == "quarantined"][0]["provider"], "FAKE")
+        ok_summary, _ = self.run_with([FakeModel(doc())], options())
+        self.assertIsNone(ok_summary["halt_reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,8 +6,6 @@ import shutil
 import tempfile
 
 os.environ.setdefault("DEDUP_ENABLED", "0")
-# Quarantine gate off by default (many fixtures are partial docs); its own tests switch it on explicitly.
-os.environ.setdefault("QUARANTINE_ENABLED", "0")
 if "DEDUP_LEDGER_PATH" not in os.environ:
     _tmp = tempfile.mkdtemp(prefix="knowley_test_ledger_")
     os.environ["DEDUP_LEDGER_PATH"] = os.path.join(_tmp, "question_ledger.jsonl")

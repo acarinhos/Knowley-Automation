@@ -6,7 +6,7 @@ import os
 import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field
-from typing import List, Any, Callable, Dict, Optional
+from typing import List, Any, Callable, Dict, Optional, Union
 
 from config.categories_config import (
     get_category_color,
@@ -35,7 +35,7 @@ from core.question_types import (
     collection_for,
     normalize_question_types,
 )
-from core.question_gate import QuarantineResult, check_in_memory, quarantine_enabled, validate_question, write_quarantine
+from core.question_gate import QuarantineResult, check_in_memory, gate_or_quarantine
 from core.question_ledger import DedupGate, DuplicateQuestionError, dedup_enabled, get_ledger
 from core.topic_diversity import TopicDiversityTracker, avoid_line, topic_terms
 from core.visual_questions import (
@@ -234,7 +234,7 @@ def _hash_seed(translations: Any) -> Optional[str]:
     return None
 
 
-def save_worker_question(db: Any, question_obj: GeneratedQuestion) -> bool:
+def save_worker_question(db: Any, question_obj: Union[GeneratedQuestion, Dict[str, Any]]) -> Union[bool, QuarantineResult]:
     try:
         if isinstance(question_obj, dict):
             q_dict = question_obj
@@ -279,16 +279,9 @@ def save_worker_question(db: Any, question_obj: GeneratedQuestion) -> bool:
         hash_seed = _hash_seed(q_dict.get("translations", {})) or str(time.time())
         q_hash = generate_question_hash(hash_seed)
         target_collection = collection_for(q_dict.get("question_type"))
-        if quarantine_enabled():
-            # Gate BEFORE any production write: severe defects go to the quarantine collection only.
-            gate_ok, gate_issues = validate_question(q_dict, q_dict.get("question_type") or "multiple_choice")
-            for issue in gate_issues:
-                if issue.severity != "severe":
-                    logging.info("Soru kapısı uyarısı: %s", issue)
-            if not gate_ok:
-                result = write_quarantine(db, q_dict, q_hash, q_dict.get("question_type") or "multiple_choice", target_collection, gate_issues)
-                logging.warning("Soru karantinaya alındı (%s): %s", "yazıldı" if result.written else "YAZILAMADI", result.reason)
-                return result
+        held = gate_or_quarantine(db, q_dict, q_hash, q_dict.get("question_type"), target_collection)  # BEFORE any production write
+        if held is not None:
+            return held
         doc_ref = db.collection(target_collection).document(q_hash)
         # Typed collections also check the legacy 'questions' collection for the same hash.
         legacy_exists = target_collection != QUESTIONS_COLLECTION and db.collection(QUESTIONS_COLLECTION).document(q_hash).get().exists
@@ -427,6 +420,8 @@ def run_generation(
         quar_max = 3
     quar_streak: Dict[Any, int] = {}  # consecutive quarantined slots per (category, subcategory)
     quar_total_streak = [0]
+    quar_provider_streak: Dict[str, int] = {}  # log-only: which provider keeps producing defective questions
+    halt_reason: List[Optional[str]] = [None]
 
     custom_difficulty_counts = (
         options.difficulty_counts_per_10
@@ -775,6 +770,7 @@ def run_generation(
                                     dup_total_streak[0] = 0
                                     quar_streak.pop((primary_cat, target_sub), None)
                                     quar_total_streak[0] = 0
+                                    quar_provider_streak.clear()
                                     _consume_slot(algorithm_target)
                                     topic_tracker.record(primary_cat, target_sub, topic_terms(q_data))
                                     produced_count += 1
@@ -813,6 +809,9 @@ def run_generation(
                                         key = (primary_cat, target_sub)
                                         quar_streak[key] = quar_streak.get(key, 0) + 1
                                         quar_total_streak[0] += 1
+                                        provider_name = str(getattr(q_data, "generation_provider", None) or "GEMINI")
+                                        quar_provider_streak[provider_name] = quar_provider_streak.get(provider_name, 0) + 1
+                                        logging.warning("Karantina serisi: toplam %d, sağlayıcı bazında %s", quar_total_streak[0], dict(quar_provider_streak))
                                         rotated = quar_streak[key] >= quar_max
                                         if rotated:
                                             quar_streak[key] = 0
@@ -824,12 +823,18 @@ def run_generation(
                                                     break
                                         _emit(
                                             on_event, "quarantined", index=item_index, category=primary_cat,
-                                            subcategory=target_sub, rotated=rotated, written=saved.written,
+                                            subcategory=target_sub, provider=provider_name, rotated=rotated, written=saved.written,
                                             message=f"quarantined: {saved.reason}"[:500],
                                         )
                                         if quar_total_streak[0] >= quar_max * 3:
                                             # systematic defect (prompt/model/taxonomy): stop burning tokens, do not loop forever
                                             logging.error("Üst üste %d karantina; sistematik hata olabilir, üretim durduruluyor.", quar_total_streak[0])
+                                            halt_reason[0] = "quarantine_streak"
+                                            _emit(
+                                                on_event, "quarantine_halt", streak=quar_total_streak[0],
+                                                providers=dict(quar_provider_streak),
+                                                message=f"{quar_total_streak[0]} ardışık karantina; üretim otomatik durduruldu.",
+                                            )
                                             stop_event.set()
                                     else:
                                         duplicate_count += 1
@@ -1020,6 +1025,7 @@ def run_generation(
         "produced": produced_count,
         "duplicates": duplicate_count,
         "quarantined": quarantined_count,
+        "halt_reason": halt_reason[0],
         "failed": failed_count,
         "stopped": stop_event.is_set(),
         "algorithm_version": repository.version,

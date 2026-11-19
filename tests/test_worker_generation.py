@@ -127,16 +127,16 @@ class RunGenerationCompletionTests(unittest.TestCase):
     def test_visual_question_image_url_is_copied_into_payload(self):
         db = Mock()
         db.collection.return_value.document.return_value.get.return_value.exists = False
-        question = {
-            "is_visual_question": True,
-            "question_image_url": "https://example.test/image.jpg",
-            "question_image_search_query": None,
-            "payload": {"question_image_url": None, "question_image_search_query": "subject"},
-            "translations": {"tr": {"question": "Görselde ne var?"}},
-            "duration_local": 15,
-            "duration_global": 15,
-            "duration_seconds": 15,
-        }
+        from tests.test_question_types import payload
+
+        question = payload(
+            categories=["Tarih"], sub_categories=["Siyasi Tarih"], scope="global", difficulty="Orta",
+            is_visual_question=True,
+            question_image_url="https://example.test/image.jpg",
+            question_image_search_query=None,
+            payload={"question_image_url": None, "question_image_search_query": "subject"},
+            duration_local=15, duration_global=15, duration_seconds=15,
+        )
 
         self.assertTrue(save_worker_question(db, question))
         saved = db.collection.return_value.document.return_value.set.call_args.args[0]

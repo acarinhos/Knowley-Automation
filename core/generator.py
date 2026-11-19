@@ -29,6 +29,7 @@ except Exception:
     SERVER_TIMESTAMP = None
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
 from core.stage_timing import stage
+from core.question_gate import quarantine_enabled, validate_question
 from core.question_ledger import DuplicateQuestionError
 from core.translation_service import (
     COUNTRY_LANGUAGE_CODES,
@@ -1176,6 +1177,14 @@ def generate_question_with_fallback(
             # Anti-Bürokrasi ve Trivia uyumluluk doğrulaması (Python Guard)
             validate_trivia_compliance(candidate_q)
             validate_skill_support_fields(candidate_q, source_language)
+            if quarantine_enabled():  # cheap source-language severe checks: a defect costs no translation tokens / image upload
+                pre_ok, pre_issues = validate_question(
+                    {**candidate_q.model_dump(by_alias=True),
+                     "translations": {source_language: candidate_q.translations[source_language].model_dump()}},
+                    question_type, pre_translation=True,
+                )
+                if not pre_ok:
+                    raise ValueError("Kaynak soru kapı kontrolünden geçemedi: " + "; ".join(str(i) for i in pre_issues if i.severity == "severe")[:300])
             if dedup_gate is not None:
                 dedup_gate.check(candidate_q, source_language)  # before translation: a duplicate costs no translation tokens
             source_content = candidate_q.translations[source_language].model_dump()

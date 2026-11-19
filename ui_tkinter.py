@@ -1107,6 +1107,7 @@ class KnowleyTkinterApp(tk.Tk):
         self.event_text.tag_configure("duplicate", foreground=MUTED)
         self.event_text.tag_configure("duplicate_rejected", foreground=MUTED)
         self.event_text.tag_configure("quarantined", foreground=ORANGE)
+        self.event_text.tag_configure("quarantine_halt", foreground=RED, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("completed", foreground=GREEN, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("stopped", foreground=ORANGE, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("failed", foreground=RED, font=("Consolas", 9, "bold"))
@@ -2455,6 +2456,7 @@ class KnowleyTkinterApp(tk.Tk):
             "duplicate": "≋",
             "duplicate_rejected": "≋",
             "quarantined": "⛔",
+            "quarantine_halt": "⛔",
             "completed": "◆",
             "stopped": "■",
             "failed": "!",
@@ -2493,10 +2495,15 @@ class KnowleyTkinterApp(tk.Tk):
                 msg = f"{ev.get('category')} için tekrar soru atlandı."
             elif kind == "quarantined":
                 msg = f"{ev.get('category')} sorusu karantinaya alındı: {str(ev.get('message', ''))[:200]}"
+            elif kind == "quarantine_halt":
+                msg = ev.get("message") or "Ardışık karantina nedeniyle üretim otomatik durduruldu."
             elif kind == "completed":
-                msg = f"{ev.get('produced')} soru başarıyla tamamlandı."
+                msg = f"{ev.get('produced')} soru başarıyla tamamlandı." + (f" Karantina: {ev.get('quarantined')}" if ev.get("quarantined") else "")
             elif kind == "stopped":
-                msg = "Üretim güvenli biçimde durduruldu."
+                if ev.get("halt_reason") == "quarantine_streak":
+                    msg = f"Ardışık karantina nedeniyle otomatik durduruldu ({ev.get('quarantined')} karantina)."
+                else:
+                    msg = "Üretim güvenli biçimde durduruldu." + (f" Karantina: {ev.get('quarantined')}" if ev.get("quarantined") else "")
             elif kind == "failed":
                 msg = ev.get("message", "Üretim başarısız oldu.")
             else:
