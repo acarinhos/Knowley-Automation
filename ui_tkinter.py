@@ -2484,6 +2484,8 @@ class KnowleyTkinterApp(tk.Tk):
                     msg += " [Firestore'a YAZILMADI]"
             elif kind == "retry":
                 msg = f"{ev.get('message', 'API yeniden deneniyor')} · {ev.get('wait_seconds', '')}s"
+            elif kind == "provider_unavailable" and ev.get("limit_reset_at"):
+                msg = str(ev.get("message", ""))[:600]
             elif kind == "provider_unavailable":
                 msg = (
                     "Tüm LLM sağlayıcıları geçici olarak kullanılamıyor. "
