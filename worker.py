@@ -799,6 +799,8 @@ def _run_generation(
                                     quar_total_streak[0] = 0
                                     quar_provider_streak.clear()
                                     _consume_slot(algorithm_target)
+                                    # Committed item must stop counting as in-flight now, else the next slot's block position is inflated until this thread's finally runs.
+                                    reserved_targets[:] = [t for t in reserved_targets if t is not algorithm_target]
                                     topic_tracker.record(primary_cat, target_sub, topic_terms(q_data))
                                     produced_count += 1
                                     success_this_item = True
