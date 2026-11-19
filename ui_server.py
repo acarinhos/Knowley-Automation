@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from firebase_admin import auth as firebase_auth
 from core.llm_manager import MultiLLMManager
-from core.llm_settings import apply_selection, load_models, load_selection, model_env, save_selection, validate_models, validate_selection
+from core.llm_settings import apply_selection, load_models, load_selection, model_env, save_selection, selection_info, validate_models, validate_selection
 from core.generator import QUESTION_SCHEMA_VERSION
 from core.sheet_algorithm import get_sheet_algorithm_repository
 from core.translation_service import LANGUAGE_CODE_TO_SHEET_NAME, SUPPORTED_LANGUAGE_CODES
@@ -466,6 +466,7 @@ class KnowleyHandler(BaseHTTPRequestHandler):
                     ],
                     "firebase": firebase_summary(live=False),
                     "providers": manager.llm_manager.status(live=False) if manager.llm_manager else {},
+                    "llm_selection": selection_info(manager.selection, manager.models),
                     "latest_job": manager.latest(),
                 }
             )
@@ -541,6 +542,12 @@ class KnowleyHandler(BaseHTTPRequestHandler):
                     repository=get_manager().repository,
                 )
                 self._json(request, HTTPStatus.ACCEPTED)
+                return
+            if parsed.path == "/api/providers":
+                body, manager = self._read_json(), get_manager()
+                manager.set_providers(body.get("providers"), body.get("models"))
+                self._json({"providers": manager.llm_manager.status(live=False),
+                            "llm_selection": selection_info(manager.selection, manager.models)})
                 return
             if parsed.path == "/api/jobs":
                 self._json(get_manager().start(self._read_json()), HTTPStatus.ACCEPTED)

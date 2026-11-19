@@ -34,6 +34,26 @@ function renderProviders(providers) {
   }).join('');
 }
 
+function renderProviderSelect(rows) {
+  $('provider-select').innerHTML = rows.map(r => `<div class="provider-card" data-provider="${r.name}">
+    <label><input type="checkbox" class="prov-on" ${r.selected ? 'checked' : ''} ${r.ready ? '' : 'disabled'}> ${escapeHtml(r.name === 'claude' ? 'Claude (CLI)' : r.name)}</label>
+    ${r.hint ? `<div class="provider-model">${escapeHtml(r.hint)}</div>` : ''}
+    ${r.models.map(m => `<label class="provider-model"><input type="checkbox" class="prov-model" value="${escapeHtml(m)}" ${r.selected_models.includes(m) ? 'checked' : ''} ${r.selected && r.ready ? '' : 'disabled'}> ${escapeHtml(m)}</label>`).join('')}
+  </div>`).join('');
+}
+
+async function saveProviderSelect() {
+  const cards = [...document.querySelectorAll('#provider-select [data-provider]')];
+  const on = cards.filter(c => c.querySelector('.prov-on').checked);
+  const body = { providers: on.map(c => c.dataset.provider), models: {} };
+  on.forEach(c => { body.models[c.dataset.provider] = [...c.querySelectorAll('.prov-model:checked')].map(i => i.value); });
+  const response = await fetch('/api/providers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) { $('form-error').textContent = data.error || 'Sağlayıcı seçimi kaydedilemedi.'; renderProviderSelect((await (await fetch('/api/config')).json()).llm_selection || []); return; }
+  renderProviderSelect(data.llm_selection); renderProviders(data.providers);
+}
+document.addEventListener('change', event => { if (event.target.closest('#provider-select')) saveProviderSelect(); });
+
 async function loadConfig() {
   const response = await fetch('/api/config');
   state.config = await response.json();
@@ -50,6 +70,7 @@ async function loadConfig() {
   cfg.countries.forEach(item => $('country').append(option(item.name, item.name)));
   $('languages').textContent = `${cfg.languages.length} aktif dil`;
   renderProviders(cfg.providers);
+  renderProviderSelect(cfg.llm_selection || []);
   if (cfg.latest_job && ['starting','running','stopping'].includes(cfg.latest_job.status)) watchJob(cfg.latest_job.id);
   await Promise.allSettled([loadFirebase(), probeProviders()]);
 }
