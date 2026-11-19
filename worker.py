@@ -6,7 +6,7 @@ import os
 import threading
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass, field
-from typing import List, Any, Callable, Dict, Optional
+from typing import List, Any, Callable, Dict, Optional, Union
 
 from config.categories_config import (
     get_category_color,
@@ -35,6 +35,7 @@ from core.question_types import (
     collection_for,
     normalize_question_types,
 )
+from core.question_gate import QuarantineResult, check_in_memory, gate_or_quarantine
 from core.question_ledger import DedupGate, DuplicateQuestionError, dedup_enabled, get_ledger
 from core.topic_diversity import TopicDiversityTracker, avoid_line, topic_terms
 from core.visual_questions import (
@@ -233,7 +234,7 @@ def _hash_seed(translations: Any) -> Optional[str]:
     return None
 
 
-def save_worker_question(db: Any, question_obj: GeneratedQuestion) -> bool:
+def save_worker_question(db: Any, question_obj: Union[GeneratedQuestion, Dict[str, Any]]) -> Union[bool, QuarantineResult]:
     try:
         if isinstance(question_obj, dict):
             q_dict = question_obj
@@ -278,6 +279,9 @@ def save_worker_question(db: Any, question_obj: GeneratedQuestion) -> bool:
         hash_seed = _hash_seed(q_dict.get("translations", {})) or str(time.time())
         q_hash = generate_question_hash(hash_seed)
         target_collection = collection_for(q_dict.get("question_type"))
+        held = gate_or_quarantine(db, q_dict, q_hash, q_dict.get("question_type"), target_collection)  # BEFORE any production write
+        if held is not None:
+            return held
         doc_ref = db.collection(target_collection).document(q_hash)
         # Typed collections also check the legacy 'questions' collection for the same hash.
         legacy_exists = target_collection != QUESTIONS_COLLECTION and db.collection(QUESTIONS_COLLECTION).document(q_hash).get().exists
@@ -410,6 +414,14 @@ def run_generation(
         dup_max = 3
     dup_streak: Dict[Any, int] = {}  # consecutive gate-exhausted slots per (category, subcategory)
     dup_total_streak = [0]
+    try:
+        quar_max = max(1, int(os.getenv("QUARANTINE_MAX_CONSECUTIVE", "3")))
+    except ValueError:
+        quar_max = 3
+    quar_streak: Dict[Any, int] = {}  # consecutive quarantined slots per (category, subcategory)
+    quar_total_streak = [0]
+    quar_provider_streak: Dict[str, int] = {}  # log-only: which provider keeps producing defective questions
+    halt_reason: List[Optional[str]] = [None]
 
     custom_difficulty_counts = (
         options.difficulty_counts_per_10
@@ -422,6 +434,7 @@ def run_generation(
     produced_count = 0
     processed_count = 0
     duplicate_count = 0
+    quarantined_count = 0
     failed_count = 0
     basic_only = options.generation_mode in ("basic", QUESTION_TYPES_MODE)
     type_planner = QuestionTypePlanner(options.question_types)
@@ -623,7 +636,7 @@ def run_generation(
     outage_since: List[Optional[float]] = [None]  # monotonic start of the current consecutive all-provider outage
 
     def _run_item(plan):
-        nonlocal produced_count, duplicate_count, failed_count, resolved_image_service
+        nonlocal produced_count, duplicate_count, quarantined_count, failed_count, resolved_image_service
         (item_index, algorithm_target, primary_cat, target_sub, equal_distribution,
          secondary_cat, visual_question, generation_plan, planned_scope, planned_country,
          question_languages, algorithm_context, reserved_difficulty,
@@ -733,7 +746,14 @@ def run_generation(
                                     starting_assignment_pending = True
 
                                 with stage_timing.stage("save"):
-                                    saved = save_worker_question(db, q_data) if options.write_to_firestore else True
+                                    if options.write_to_firestore:
+                                        saved = save_worker_question(db, q_data)
+                                    else:  # write-off/mock: same gate, counted in memory only
+                                        held = (
+                                            check_in_memory(q_data.model_dump(by_alias=True), question_type)
+                                            if hasattr(q_data, "model_dump") else None
+                                        )
+                                        saved = True if held is None else held
                                 if saved:
                                     if gate is not None:
                                         gate.commit(
@@ -748,6 +768,9 @@ def run_generation(
                                     visual_schedule.commit()
                                     dup_streak.pop((primary_cat, target_sub), None)
                                     dup_total_streak[0] = 0
+                                    quar_streak.pop((primary_cat, target_sub), None)
+                                    quar_total_streak[0] = 0
+                                    quar_provider_streak.clear()
                                     _consume_slot(algorithm_target)
                                     topic_tracker.record(primary_cat, target_sub, topic_terms(q_data))
                                     produced_count += 1
@@ -781,8 +804,41 @@ def run_generation(
                                     if starting_assignment_pending:
                                         starting_difficulty_assigner.rollback(q_data)
                                         starting_assignment_pending = False
-                                    duplicate_count += 1
-                                    _emit(on_event, "duplicate", index=item_index, category=primary_cat)
+                                    if isinstance(saved, QuarantineResult):
+                                        quarantined_count += 1
+                                        key = (primary_cat, target_sub)
+                                        quar_streak[key] = quar_streak.get(key, 0) + 1
+                                        quar_total_streak[0] += 1
+                                        provider_name = str(getattr(q_data, "generation_provider", None) or "GEMINI")
+                                        quar_provider_streak[provider_name] = quar_provider_streak.get(provider_name, 0) + 1
+                                        logging.warning("Karantina serisi: toplam %d, sağlayıcı bazında %s", quar_total_streak[0], dict(quar_provider_streak))
+                                        rotated = quar_streak[key] >= quar_max
+                                        if rotated:
+                                            quar_streak[key] = 0
+                                            rotated = not options.visual_questions_enabled  # visual schedule peeks credit_queue[:10]
+                                        if rotated:
+                                            for i, queued in enumerate(credit_queue):
+                                                if queued is algorithm_target:
+                                                    credit_queue.append(credit_queue.pop(i))
+                                                    break
+                                        _emit(
+                                            on_event, "quarantined", index=item_index, category=primary_cat,
+                                            subcategory=target_sub, provider=provider_name, rotated=rotated, written=saved.written,
+                                            message=f"quarantined: {saved.reason}"[:500],
+                                        )
+                                        if quar_total_streak[0] >= quar_max * 3:
+                                            # systematic defect (prompt/model/taxonomy): stop burning tokens, do not loop forever
+                                            logging.error("Üst üste %d karantina; sistematik hata olabilir, üretim durduruluyor.", quar_total_streak[0])
+                                            halt_reason[0] = "quarantine_streak"
+                                            _emit(
+                                                on_event, "quarantine_halt", streak=quar_total_streak[0],
+                                                providers=dict(quar_provider_streak),
+                                                message=f"{quar_total_streak[0]} ardışık karantina; üretim otomatik durduruldu.",
+                                            )
+                                            stop_event.set()
+                                    else:
+                                        duplicate_count += 1
+                                        _emit(on_event, "duplicate", index=item_index, category=primary_cat)
                         except BaseException:
                             if starting_assignment_pending:
                                 starting_difficulty_assigner.rollback(q_data)
@@ -968,6 +1024,8 @@ def run_generation(
         "processed": processed_count,
         "produced": produced_count,
         "duplicates": duplicate_count,
+        "quarantined": quarantined_count,
+        "halt_reason": halt_reason[0],
         "failed": failed_count,
         "stopped": stop_event.is_set(),
         "algorithm_version": repository.version,

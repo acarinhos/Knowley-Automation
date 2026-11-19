@@ -45,8 +45,9 @@ class WriteModeTests(unittest.TestCase):
 
         db = MagicMock()
         db.collection.return_value.document.return_value.get.return_value.exists = False
-        question = {"translations": {"en": {"question": "Unique test question?"}}, "scope": "global",
-                    "correct_answer": "A", "difficulty": "Orta"}
+        from tests.test_question_types import payload
+
+        question = payload(categories=["Tarih"], sub_categories=["Siyasi Tarih"], scope="global", difficulty="Orta")
         self.assertTrue(save_worker_question(db, question))
         db.collection.assert_called_with("questions")
         db.collection.return_value.document.return_value.set.assert_called_once()

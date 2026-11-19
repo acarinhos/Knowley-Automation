@@ -91,6 +91,7 @@ class SourceReuseTests(unittest.TestCase):
         manager.generate_trivia.return_value = {"_provider": "gemini"}
         candidate = MagicMock()
         candidate.translations = {"en": MagicMock(model_dump=lambda: dict(SOURCE))}
+        candidate.model_dump.return_value = {"correct_answer": "A", "question_type": "multiple_choice"}
 
         class Stop(Exception):
             pass

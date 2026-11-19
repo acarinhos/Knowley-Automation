@@ -190,6 +190,8 @@ class JobManager:
                     job["status"] = "running"
                 elif event["event"] in {"completed", "stopped"}:
                     job["status"] = event["event"]
+                    job["halt_reason"] = event.get("halt_reason")  # "quarantine_streak" = auto-halt, None = user/normal
+                    job["quarantined"] = event.get("quarantined", 0)
 
         def runner() -> None:
             try:

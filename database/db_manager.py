@@ -103,6 +103,12 @@ def save_question_to_firestore(db, question_obj, collection_name: Optional[str] 
         )
         q_hash = generate_question_hash(hash_seed)
         
+        if check_legacy:  # production typed collections only; explicit collection_name (imports) keeps its own validation
+            from core.question_gate import gate_or_quarantine
+
+            if gate_or_quarantine(db, q_dict, q_hash, q_dict.get("question_type"), collection_name) is not None:
+                return False
+
         # Hash'i ID olarak kullanarak doküman çakışmasını/tekrarını önlüyoruz
         doc_ref = db.collection(collection_name).document(q_hash)
         # Typed collections also check the legacy 'questions' collection for the same hash (as worker.save_worker_question).
