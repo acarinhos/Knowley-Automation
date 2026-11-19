@@ -21,6 +21,11 @@ def run(write):
 
 
 class WriteModeTests(unittest.TestCase):
+    def setUp(self):
+        from core.question_ledger import _reset_shared
+        _reset_shared()
+        self.addCleanup(_reset_shared)
+
     def test_write_mode_saves_and_emits_saved_events(self):
         summary, events, save = run(True)
         self.assertEqual(save.call_count, 2)

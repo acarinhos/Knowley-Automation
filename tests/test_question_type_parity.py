@@ -81,8 +81,15 @@ def run_pipeline(qtype):
         write_to_firestore=True, concurrency=1, visual_questions_enabled=False,
         **({} if qtype == "multiple_choice" else {"question_types": qtype}),
     )
-    with patch.object(generator, "translate_localized_content", side_effect=fake_translate):
-        summary = run_generation(options, repository=SheetAlgorithmRepository(), llm_manager=manager, db=db)
+    import os, tempfile
+    from core.question_ledger import _reset_shared
+    _reset_shared()  # fresh dedup ledger per pipeline run (the same fake question is generated every time)
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"DEDUP_LEDGER_PATH": os.path.join(tmp, "l.jsonl")}), \
+         patch.object(generator, "translate_localized_content", side_effect=fake_translate):
+        try:
+            summary = run_generation(options, repository=SheetAlgorithmRepository(), llm_manager=manager, db=db)
+        finally:
+            _reset_shared()
     assert summary["produced"] == 1, summary
     (collection, docs), = db.written.items()
     return collection, docs[0], db

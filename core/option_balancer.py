@@ -27,6 +27,7 @@ class OptionBalancer:
 
     _instance: Optional["OptionBalancer"] = None
     _lock: threading.Lock = threading.Lock()
+    doc_listeners: List[Any] = []  # callables(doc_id, data) fed during scan_firestore (lets the dedup ledger share this scan)
 
     def __init__(
         self,
@@ -71,6 +72,11 @@ class OptionBalancer:
 
             for doc in docs:
                 data = doc.to_dict()
+                for listener in list(self.doc_listeners):
+                    try:
+                        listener(doc.id, data)
+                    except Exception as exc:
+                        logger.debug(f"doc listener hatası: {exc}")
                 correct_opt = (
                     data.get("correct_option") or 
                     data.get("correct_answer") or 

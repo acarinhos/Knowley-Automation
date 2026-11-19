@@ -27,3 +27,6 @@ sat_engine/output/
 
 sat_engine/blueprints/.state.json
 !sat_engine/blueprints/blueprints.json
+
+# dedup ledger (local fingerprint index)
+data/question_ledger.jsonl

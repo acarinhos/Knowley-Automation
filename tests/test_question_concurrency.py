@@ -88,6 +88,11 @@ class Harness:
 
 
 class ConcurrencyTests(unittest.TestCase):
+    def setUp(self):
+        from core.question_ledger import _reset_shared
+        _reset_shared()
+        self.addCleanup(_reset_shared)
+
     def test_sequential_event_sequence_unchanged(self):
         h = Harness(delay=0)
         summary = h.run(1, count=2)
