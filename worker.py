@@ -404,6 +404,13 @@ def run_generation(
         except Exception as exc:  # the ledger must never stop production
             logging.warning("Tekrar defteri (ledger) açılamadı, benzerlik kapısı kapalı: %s", exc)
 
+    try:
+        dup_max = max(1, int(os.getenv("DEDUP_MAX_CONSECUTIVE", "3")))
+    except ValueError:
+        dup_max = 3
+    dup_streak: Dict[Any, int] = {}  # consecutive gate-exhausted slots per (category, subcategory)
+    dup_total_streak = [0]
+
     custom_difficulty_counts = (
         options.difficulty_counts_per_10
         if options.generation_mode == "custom" and options.custom_mode == "difficulty"
@@ -739,6 +746,8 @@ def run_generation(
                                         starting_difficulty_assigner.commit()
                                         starting_assignment_pending = False
                                     visual_schedule.commit()
+                                    dup_streak.pop((primary_cat, target_sub), None)
+                                    dup_total_streak[0] = 0
                                     _consume_slot(algorithm_target)
                                     topic_tracker.record(primary_cat, target_sub, topic_terms(q_data))
                                     produced_count += 1
@@ -781,11 +790,30 @@ def run_generation(
                             raise
                     break
                 except DuplicateQuestionError as err:
-                    # near-duplicate rejected `max_retries` times inside the generator (before translation): give up this slot
+                    # near-duplicate rejected `max_retries` times inside the generator (before translation): give up this slot.
+                    # The difficulty target is returned after the loop. After DEDUP_MAX_CONSECUTIVE misses in the same
+                    # subcategory the slot is rotated to the queue's end so the planner tries other subcategories first;
+                    # a long run of misses everywhere backs off instead of burning LLM calls.
+                    streak_key = (primary_cat, target_sub)
                     with lock:
                         duplicate_count += 1
-                    logging.warning("Benzer soru üretimi bırakıldı: %s", err)
-                    _emit(on_event, "duplicate", index=item_index, category=primary_cat)
+                        dup_streak[streak_key] = dup_streak.get(streak_key, 0) + 1
+                        dup_total_streak[0] += 1
+                        rotated = dup_streak[streak_key] >= dup_max
+                        if rotated:
+                            dup_streak[streak_key] = 0
+                            for i, queued in enumerate(credit_queue):
+                                if queued is algorithm_target:
+                                    credit_queue.append(credit_queue.pop(i))
+                                    break
+                        backoff = dup_total_streak[0] >= dup_max * 10
+                        if backoff:
+                            dup_total_streak[0] = 0
+                    logging.warning("Benzer soru üretimi bırakıldı%s: %s", " (slot kuyruğun sonuna alındı)" if rotated else "", err)
+                    _emit(on_event, "duplicate", index=item_index, category=primary_cat, rotated=rotated)
+                    if backoff:
+                        logging.warning("Üst üste çok sayıda benzer soru; LLM tüketimini azaltmak için 30sn bekleniyor.")
+                        stop_event.wait(30)
                     break
                 except Exception as err:
                     if starting_assignment_pending:

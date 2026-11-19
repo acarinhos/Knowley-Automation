@@ -89,10 +89,12 @@ class LedgerTests(unittest.TestCase):
             first.add_doc("questions", "d1", doc("What is the capital of France?"))
             token = first.check_and_reserve(fp("Who painted the Mona Lisa?", "Leonardo"))
             first.commit(token, "d2", "questions")
+            first.close()
             second = QuestionLedger(path=path, threshold=0.8)
             self.assertEqual(len(second), 2)
             with self.assertRaises(DuplicateQuestionError):
                 second.check_and_reserve(fp("Who painted the Mona Lisa?", "Leonardo"))
+            second.close()
 
     def test_threshold_env(self):
         with patch.dict(os.environ, {"DEDUP_SIMILARITY_THRESHOLD": "0.5"}):
@@ -100,7 +102,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(QuestionLedger().threshold, 0.5)
         with patch.dict(os.environ, {"DEDUP_SIMILARITY_THRESHOLD": "abc"}):
             self.assertEqual(threshold_from_env(), 0.8)
-        loose = QuestionLedger(threshold=0.5)
+        loose = QuestionLedger(threshold=0.5, strict_threshold=0.5)
         loose.add_doc("q", "d1", doc("What is the capital of France?"))
         with self.assertRaises(DuplicateQuestionError):
             loose.check_and_reserve(fp("What is the capital of Spain?", "Paris"))

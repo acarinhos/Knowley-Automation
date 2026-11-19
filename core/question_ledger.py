@@ -2,6 +2,7 @@
 
 Fingerprint = normalized source-language question + correct answer text. Similarity = token-set Jaccard, guarded by
 the question's number/operator signature (12+7 vs 12-7 vs 13+7 are never "similar") and answer-token overlap.
+Thresholds: MCQ 0.8; true/false, fill-blank and numeric questions 0.9 (short statements / one-word swaps are distinct).
 Index = token -> entry postings (rare tokens only), so a check is ~ms at 20k entries.
 Persistence = append-only JSONL (local only; Firestore is read, never written here).
 """
@@ -12,6 +13,7 @@ import logging
 import os
 import re
 import threading
+import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
@@ -19,9 +21,15 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 logger = logging.getLogger("QuestionLedger")
 
 DEFAULT_THRESHOLD = 0.8
+DEFAULT_STRICT_THRESHOLD = 0.9
+DEFAULT_SYNC_TIMEOUT_S = 60.0
+RESYNC_INTERVAL_S = 60.0
+MCQ, TRUE_FALSE, FILL_BLANK = "multiple_choice", "true_false", "fill_blank"
+STRICT_TYPES = (TRUE_FALSE, FILL_BLANK)
+QTYPE_BY_COLLECTION = {"tfquestions": TRUE_FALSE, "fsquestions": FILL_BLANK}
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "question_ledger.jsonl")
 SCAN_COLLECTIONS = ("questions", "tfquestions", "fsquestions")
-_SELECT = ["translations.en.question", "translations.en.options", "correct_answer", "correct_option", "created_at"]
+_SELECT = ["translations.en.question", "translations.en.options", "correct_answer", "correct_option", "question_type", "created_at"]
 _TOKEN_RE = re.compile(r"\w+")
 _SIG_RE = re.compile(r"\d+(?:[.,]\d+)?|[+×÷*/=<>^%√−]|(?<=[\d)])\s*-\s*(?=[\d(])")
 _EXTRA_FOLD = str.maketrans({"ı": "i", "ø": "o", "đ": "d", "ł": "l"})
@@ -33,11 +41,23 @@ class DuplicateQuestionError(Exception):
         self.similar_id, self.score, self.text = similar_id, score, text
 
 
-def threshold_from_env() -> float:
+def _env_float(name: str, default: float, lo: float = 0.0, hi: float = 1.0) -> float:
     try:
-        return min(1.0, max(0.0, float(os.getenv("DEDUP_SIMILARITY_THRESHOLD", DEFAULT_THRESHOLD))))
+        return min(hi, max(lo, float(os.getenv(name, default))))
     except ValueError:
-        return DEFAULT_THRESHOLD
+        return default
+
+
+def threshold_from_env() -> float:
+    return _env_float("DEDUP_SIMILARITY_THRESHOLD", DEFAULT_THRESHOLD)
+
+
+def strict_threshold_from_env() -> float:
+    return _env_float("DEDUP_SIMILARITY_THRESHOLD_STRICT", DEFAULT_STRICT_THRESHOLD)
+
+
+def sync_timeout_from_env() -> float:
+    return _env_float("DEDUP_SYNC_TIMEOUT_S", DEFAULT_SYNC_TIMEOUT_S, 1.0, 3600.0)
 
 
 def dedup_enabled() -> bool:
@@ -50,50 +70,65 @@ def normalize(text: Any) -> str:
 
 
 class Fingerprint:
-    __slots__ = ("lang", "tokens", "answer", "sig", "text")
+    __slots__ = ("lang", "tokens", "answer", "sig", "text", "qtype")
 
-    def __init__(self, question: Any, answer: Any, lang: str):
-        qn, an = normalize(question), normalize(answer)
-        self.lang = lang
+    def __init__(self, question: Any, answer: Any, lang: str, qtype: str = MCQ):
+        qn = normalize(question)
+        an = "" if qtype == TRUE_FALSE else normalize(answer)  # True/False carries no information
+        self.lang, self.qtype = lang, qtype
         self.answer = frozenset(_TOKEN_RE.findall(an))
         self.tokens: FrozenSet[str] = frozenset(_TOKEN_RE.findall(qn)) | frozenset("a:" + t for t in self.answer)
-        self.sig = tuple(m.replace(" ", "").replace(",", ".") for m in _SIG_RE.findall(qn))
+        # sorted multiset: "7+12" == "12+7", but "12-7" keeps its own operator
+        self.sig = tuple(sorted(m.replace(" ", "").replace(",", ".") for m in _SIG_RE.findall(qn)))
         self.text = str(question or "")[:160]
 
 
-def fingerprint_of(q: Any, lang: Optional[str] = None) -> Optional[Fingerprint]:
+def fingerprint_of(q: Any, lang: Optional[str] = None, default_qtype: str = MCQ) -> Optional[Fingerprint]:
     """From a GeneratedQuestion / Firestore dict. lang=None picks en, else the first language present."""
     get = (lambda o, k: o.get(k)) if isinstance(q, dict) else (lambda o, k: getattr(o, k, None))
     translations = get(q, "translations") or {}
     lang = lang if lang in translations else ("en" if "en" in translations else next(iter(translations), None))
     if not lang:
         return None
-    content = translations[lang]
-    question = get(content, "question")
+    question = get(translations[lang], "question")
     if not question:
         return None
-    options = get(content, "options") or {}
+    options = get(translations[lang], "options") or {}
     letter = str(get(q, "correct_answer") or get(q, "correct_option") or "").strip().upper()
     answer = options.get(letter) if isinstance(options, dict) else get(options, letter)
-    return Fingerprint(question, answer, lang)
+    return Fingerprint(question, answer, lang, str(get(q, "question_type") or default_qtype))
 
 
 class QuestionLedger:
-    def __init__(self, path: Optional[str] = None, threshold: Optional[float] = None):
+    def __init__(self, path: Optional[str] = None, threshold: Optional[float] = None, strict_threshold: Optional[float] = None):
         self.path = path  # None = in-memory only (mock modes)
         self.threshold = threshold_from_env() if threshold is None else threshold
+        self.strict_threshold = strict_threshold_from_env() if strict_threshold is None else strict_threshold
         self._lock = threading.Lock()
         self._entries: List[Optional[Tuple[str, Fingerprint, bool]]] = []  # (id, fp, pending); None = released
         self._by_id: Dict[str, int] = {}
         self._postings: Dict[str, List[int]] = {}
         self._pending: Dict[int, int] = {}
         self._next_token = 0
+        self._fh = None
+        self._deadline: Optional[float] = None
         self.synced: Dict[str, str] = {}
-        self._buf: Optional[List[str]] = None  # set while syncing: one file write instead of 20k opens
-        self._load()
+        self.sync_ok = False
+        self.last_sync_attempt: Optional[float] = None
+        self._sync_thread: Optional[threading.Thread] = None
+        self.skipped_rows = 0
+        try:
+            self._load()
+        except Exception as exc:  # a damaged local file must never take the ledger (or production) down
+            logger.warning("ledger yüklenirken beklenmeyen hata, devam ediliyor: %s", exc)
 
     def __len__(self) -> int:
         return len(self._by_id) + len(self._pending)
+
+    def threshold_for(self, fp: Fingerprint) -> float:
+        if fp.qtype in STRICT_TYPES or fp.sig:
+            return max(self.threshold, self.strict_threshold)
+        return self.threshold
 
     # --- index ---
     def _add(self, doc_id: str, fp: Fingerprint, pending: bool = False) -> int:
@@ -103,7 +138,7 @@ class QuestionLedger:
             self._postings.setdefault(t, []).append(idx)
         return idx
 
-    def _best(self, fp: Fingerprint) -> Tuple[Optional[str], float]:
+    def _best(self, fp: Fingerprint, threshold: float) -> Tuple[Optional[str], float]:
         cap = max(100, len(self._entries) // 20)  # skip stopword-like tokens; a true match shares rarer ones too
         counts: Dict[int, int] = {}
         lists = [p for p in (self._postings.get(t) for t in fp.tokens) if p]
@@ -114,25 +149,32 @@ class QuestionLedger:
         n, best_id, best = len(fp.tokens), None, 0.0
         for i in counts:
             entry = self._entries[i]
-            if entry is None or entry[1].lang != fp.lang:
+            if entry is None:
                 continue
             other = entry[1]
+            if other.lang != fp.lang or other.qtype != fp.qtype or other.sig != fp.sig:
+                continue
             m = len(other.tokens)
-            if not n or not m or min(n, m) / max(n, m) < self.threshold or other.sig != fp.sig:
+            if not n or not m or min(n, m) / max(n, m) < threshold:
                 continue
             if fp.answer and other.answer and fp.answer.isdisjoint(other.answer):
                 continue
-            score = len(fp.tokens & other.tokens) / len(fp.tokens | other.tokens)
-            if score > best:
+            inter = len(fp.tokens & other.tokens)
+            score = inter / (n + m - inter)
+            # one-sided difference = paraphrase/extension; both sides having own tokens = a swapped entity ("in the world"
+            # vs "in Europe"), which needs the strict threshold
+            needed = threshold if inter == min(n, m) else max(threshold, self.strict_threshold)
+            if score >= needed and score > best:
                 best_id, best = entry[0], score
         return best_id, best
 
     # --- public API ---
     def check_and_reserve(self, fp: Fingerprint) -> int:
         """Atomic: raises DuplicateQuestionError if similar (committed or reserved), else returns a reservation token."""
+        threshold = self.threshold_for(fp)
         with self._lock:
-            sim_id, score = self._best(fp)
-            if sim_id is not None and score >= self.threshold:
+            sim_id, score = self._best(fp, threshold)
+            if sim_id is not None:
                 raise DuplicateQuestionError(sim_id, score, fp.text)
             self._next_token += 1
             token = self._next_token
@@ -145,6 +187,10 @@ class QuestionLedger:
             if idx is not None:
                 self._entries[idx] = None
 
+    def _row(self, doc_id: str, collection: str, fp: Fingerprint) -> Dict[str, Any]:
+        return {"i": doc_id, "c": collection, "l": fp.lang, "k": fp.qtype, "q": sorted(fp.tokens),
+                "a": sorted(fp.answer), "s": fp.sig, "t": fp.text}
+
     def commit(self, token: int, doc_id: str, collection: str = "questions") -> None:
         with self._lock:
             idx = self._pending.pop(token, None)
@@ -153,88 +199,138 @@ class QuestionLedger:
             fp = self._entries[idx][1]
             self._entries[idx] = (doc_id, fp, False)
             self._by_id[doc_id] = idx
-            self._append({"i": doc_id, "c": collection, "l": fp.lang, "q": sorted(fp.tokens), "a": sorted(fp.answer), "s": fp.sig, "t": fp.text})
+            self._append(self._row(doc_id, collection, fp))
 
     def add_doc(self, collection: str, doc_id: str, data: Dict[str, Any]) -> bool:
         """Record an existing Firestore doc (idempotent by id)."""
-        fp = fingerprint_of(data)
+        fp = fingerprint_of(data, default_qtype=QTYPE_BY_COLLECTION.get(collection, MCQ))
         if fp is None:
             return False
         with self._lock:
             if doc_id in self._by_id:
                 return False
             self._by_id[doc_id] = self._add(doc_id, fp)
-            self._append({"i": doc_id, "c": collection, "l": fp.lang, "q": sorted(fp.tokens), "a": sorted(fp.answer), "s": fp.sig, "t": fp.text})
+            self._append(self._row(doc_id, collection, fp))
         return True
 
     # --- persistence ---
+    def _open(self):
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        needs_newline = False
+        if os.path.exists(self.path) and os.path.getsize(self.path) > 0:
+            with open(self.path, "rb") as probe:
+                probe.seek(-1, os.SEEK_END)
+                needs_newline = probe.read(1) != b"\n"  # truncated last line must not swallow the next record
+        self._fh = open(self.path, "a", encoding="utf-8")
+        if needs_newline:
+            self._fh.write("\n")
+
     def _append(self, row: Dict[str, Any]) -> None:
         if not self.path:
             return
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            with open(self.path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-        except OSError as exc:
+            if self._fh is None:
+                self._open()
+            self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            self._fh.flush()
+        except (OSError, ValueError) as exc:
             logger.warning("ledger yazılamadı (%s); oturum içi devam ediliyor", exc)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._fh is not None:
+                try:
+                    self._fh.close()
+                except OSError:
+                    pass
+                self._fh = None
 
     def _load(self) -> None:
         if not self.path or not os.path.exists(self.path):
             return
         try:
-            with open(self.path, "r", encoding="utf-8") as fh:
+            with open(self.path, "r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
+                    if not line.strip():
+                        continue
                     try:
                         row = json.loads(line)
-                    except ValueError:
-                        continue
-                    if "meta" in row:
-                        self.synced = dict(row["meta"].get("synced") or {})
-                    elif row.get("i") and row["i"] not in self._by_id:
-                        fp = Fingerprint("", "", row.get("l") or "en")
-                        fp.tokens, fp.answer = frozenset(row.get("q") or ()), frozenset(row.get("a") or ())
-                        fp.sig, fp.text = tuple(row.get("s") or ()), row.get("t") or ""
-                        self._by_id[row["i"]] = self._add(row["i"], fp)
+                        if not isinstance(row, dict):
+                            raise ValueError("not an object")
+                        if "meta" in row:
+                            self.synced = {str(k): str(v) for k, v in dict(row["meta"].get("synced") or {}).items()}
+                        elif row.get("i") and row["i"] not in self._by_id:
+                            fp = Fingerprint("", "", str(row.get("l") or "en"), str(row.get("k") or MCQ))
+                            fp.tokens = frozenset(str(x) for x in row.get("q") or ())
+                            fp.answer = frozenset(str(x) for x in row.get("a") or ())
+                            fp.sig = tuple(sorted(str(x) for x in row.get("s") or ()))
+                            fp.text = str(row.get("t") or "")
+                            self._by_id[str(row["i"])] = self._add(str(row["i"]), fp)
+                    except (ValueError, TypeError, AttributeError):
+                        self.skipped_rows += 1
         except OSError as exc:
             logger.warning("ledger okunamadı (%s); boş başlanıyor", exc)
+        if self.skipped_rows:
+            logger.warning("ledger: %d bozuk satır atlandı (%s)", self.skipped_rows, self.path)
 
     # --- Firestore sync (read-only) ---
-    def sync_from_firestore(self, db: Any) -> None:
+    def sync_from_firestore(self, db: Any, timeout: Optional[float] = None) -> bool:
         """One scan: `questions` is fed by OptionBalancer's own scan (no second pass); typed collections are incremental.
-        Never raises: on failure the ledger keeps whatever is local and the run continues."""
-        self._buf = []
-        try:
-            from core.option_balancer import OptionBalancer
+        Never raises and never blocks longer than `timeout` (DEDUP_SYNC_TIMEOUT_S, default 60s): on failure/timeout the
+        ledger keeps whatever it has and the run continues. Returns True only when every collection was read."""
+        if self._sync_thread is not None and self._sync_thread.is_alive():
+            return False  # a previous (timed-out) sync is still running in the background
+        timeout = sync_timeout_from_env() if timeout is None else timeout
+        self.last_sync_attempt = time.monotonic()
+        self._deadline = self.last_sync_attempt + timeout
+        result = [False]
 
-            started = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
-            fed = [0]
-
-            def listener(doc_id: str, data: Dict[str, Any]) -> None:
-                fed[0] += 1
-                self.add_doc("questions", doc_id, data)
-
-            OptionBalancer.doc_listeners.append(listener)
+        def run() -> None:
             try:
-                OptionBalancer.get_instance(db=db)
-            finally:
-                OptionBalancer.doc_listeners.remove(listener)
-            done = {"questions": started} if fed[0] else {}
-            for collection in SCAN_COLLECTIONS:
-                if collection == "questions" and fed[0]:
-                    continue
-                if self._scan(db, collection, self.synced.get(collection)):
-                    done[collection] = started
-            if done:
-                self.synced.update(done)
-                self._append({"meta": {"synced": self.synced}})
-            logger.info("ledger hazır: %d kayıt", len(self))
-        except Exception as exc:
-            logger.warning("ledger Firestore'dan doldurulamadı, yerel/oturum ledger ile devam: %s", exc)
+                result[0] = self._sync(db)
+            except Exception as exc:
+                logger.warning("ledger Firestore'dan doldurulamadı, yerel/oturum ledger ile devam: %s", exc)
+
+        thread = threading.Thread(target=run, name="ledger-sync", daemon=True)
+        self._sync_thread = thread
+        thread.start()
+        thread.join(timeout)
+        if thread.is_alive():
+            logger.warning("ledger senkronu %.0fs'yi aştı; yerel/oturum ledger ile devam (arka planda sürüyor)", timeout)
+            return False
+        self.sync_ok = result[0]
+        return self.sync_ok
+
+    def _sync(self, db: Any) -> bool:
+        from core.option_balancer import OptionBalancer
+
+        started = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+        fed = [0]
+
+        def listener(doc_id: str, data: Dict[str, Any]) -> None:
+            fed[0] += 1
+            self.add_doc("questions", doc_id, data)
+
+        OptionBalancer.doc_listeners.append(listener)
+        try:
+            OptionBalancer.get_instance(db=db)
         finally:
+            OptionBalancer.doc_listeners.remove(listener)
+        done = {"questions": started} if fed[0] else {}
+        ok = True
+        for collection in SCAN_COLLECTIONS:
+            if collection == "questions" and fed[0]:
+                continue
+            if self._scan(db, collection, self.synced.get(collection)):
+                done[collection] = started
+            else:
+                ok = False
+        if done and time.monotonic() <= (self._deadline or float("inf")):
+            self.synced.update(done)
             with self._lock:
-                buf, self._buf = self._buf, None
-            if buf and self.path:
-                self._write(buf)
+                self._append({"meta": {"synced": self.synced}})
+        logger.info("ledger hazır: %d kayıt", len(self))
+        return ok
 
     def _scan(self, db: Any, collection: str, since: Optional[str]) -> bool:
         try:
@@ -242,6 +338,9 @@ class QuestionLedger:
             if since:
                 query = query.where("created_at", ">", datetime.fromisoformat(since))
             for doc in query.select(_SELECT).stream(timeout=120):
+                if time.monotonic() > (self._deadline or float("inf")):
+                    logger.warning("ledger '%s' taraması süre sınırında kesildi", collection)
+                    return False
                 self.add_doc(collection, doc.id, doc.to_dict() or {})
             return True
         except Exception as exc:
@@ -283,14 +382,29 @@ _shared: Optional[QuestionLedger] = None
 _shared_lock = threading.Lock()
 
 
+def _reset_shared() -> None:
+    """Test helper: drop (and close) the process-wide ledger."""
+    global _shared
+    with _shared_lock:
+        if _shared is not None:
+            _shared.close()
+        _shared = None
+
+
 def get_ledger(db: Any = None, persist: bool = False) -> QuestionLedger:
-    """persist=True: process-wide ledger backed by the local file, synced once. Otherwise a fresh in-memory one."""
+    """persist=True: process-wide ledger backed by the local file (DEDUP_LEDGER_PATH is honoured per call).
+    A failed/timed-out sync is retried on a later call, at most every RESYNC_INTERVAL_S. Otherwise a fresh in-memory one."""
     global _shared
     if not persist:
         return QuestionLedger(path=None)
+    path = os.getenv("DEDUP_LEDGER_PATH") or DEFAULT_PATH
     with _shared_lock:
-        if _shared is None:
-            _shared = QuestionLedger(path=os.getenv("DEDUP_LEDGER_PATH") or DEFAULT_PATH)
-            if db is not None:
-                _shared.sync_from_firestore(db)
+        if _shared is None or _shared.path != path:
+            if _shared is not None:
+                _shared.close()
+            _shared = QuestionLedger(path=path)
+        if db is not None and not _shared.sync_ok and (
+            _shared.last_sync_attempt is None or time.monotonic() - _shared.last_sync_attempt >= RESYNC_INTERVAL_S
+        ):
+            _shared.sync_from_firestore(db)
         return _shared

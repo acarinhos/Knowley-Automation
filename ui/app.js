@@ -158,6 +158,7 @@ function eventMessage(event) {
   if (event.event === 'planning') return `${event.category} › ${event.subcategory}${event.combo ? ` + ${event.secondary_category}` : ''}`;
   if (event.event === 'saved') return event.question || 'Soru Firestore’a yazıldı.';
   if (event.event === 'retry') return `${event.message || 'API yeniden deneniyor'} · ${event.wait_seconds}s`;
+  if (event.event === 'duplicate_rejected') return `Tekrar soru elendi (benzer: ${event.similar_id}, skor ${event.score})`;
   if (event.event === 'duplicate') return `${event.category} için tekrar soru atlandı.`;
   if (event.event === 'completed') return `${event.produced} soru başarıyla tamamlandı.`;
   if (event.event === 'stopped') return 'Üretim güvenli biçimde durduruldu.';
@@ -175,7 +176,7 @@ function renderJob(job) {
   $('progress-bar').style.width = `${pct}%`;
   $('activity-title').textContent = ['completed','stopped','failed'].includes(job.status) ? 'Son üretim özeti' : 'Üretim devam ediyor';
   $('event-list').innerHTML = job.events.length ? [...job.events].reverse().map(event => {
-    const icons = { started:'▶', planning:'⌁', saved:'✓', retry:'↻', duplicate:'≋', completed:'◆', stopped:'■', failed:'!' };
+    const icons = { started:'▶', planning:'⌁', saved:'✓', retry:'↻', duplicate:'≋', duplicate_rejected:'≋', completed:'◆', stopped:'■', failed:'!' };
     const time = new Date((event.timestamp || 0) * 1000).toLocaleTimeString('tr-TR', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
     const message = escapeHtml(eventMessage(event));
     return `<div class="event-row"><span class="event-icon">${icons[event.event] || '·'}</span><span class="event-kind">${escapeHtml(event.event)}</span><span class="event-message" title="${message}">${message}</span><span class="event-meta">${escapeHtml(event.provider || time)}</span></div>`;

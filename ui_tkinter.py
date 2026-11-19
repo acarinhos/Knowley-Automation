@@ -1105,6 +1105,7 @@ class KnowleyTkinterApp(tk.Tk):
         self.event_text.tag_configure("generated", foreground=ORANGE, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("retry", foreground=ORANGE)
         self.event_text.tag_configure("duplicate", foreground=MUTED)
+        self.event_text.tag_configure("duplicate_rejected", foreground=MUTED)
         self.event_text.tag_configure("completed", foreground=GREEN, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("stopped", foreground=ORANGE, font=("Consolas", 9, "bold"))
         self.event_text.tag_configure("failed", foreground=RED, font=("Consolas", 9, "bold"))
@@ -2451,6 +2452,7 @@ class KnowleyTkinterApp(tk.Tk):
             "retry": "↻",
             "provider_unavailable": "!",
             "duplicate": "≋",
+            "duplicate_rejected": "≋",
             "completed": "◆",
             "stopped": "■",
             "failed": "!",
@@ -2483,6 +2485,8 @@ class KnowleyTkinterApp(tk.Tk):
                     "Tüm LLM sağlayıcıları geçici olarak kullanılamıyor. "
                     f"{ev.get('retry_after', '?')}s sonra otomatik yeniden denenecek. {str(ev.get('message', ''))[:600]}"
                 ).strip()
+            elif kind == "duplicate_rejected":
+                msg = f"Tekrar soru elendi (benzer: {ev.get('similar_id')}, skor {ev.get('score')})"
             elif kind == "duplicate":
                 msg = f"{ev.get('category')} için tekrar soru atlandı."
             elif kind == "completed":
