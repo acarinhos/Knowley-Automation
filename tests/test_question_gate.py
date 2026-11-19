@@ -254,6 +254,13 @@ class FollowUpTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(codes(issues), {"duplicate_options"})
 
+    def test_raw_difficulty_values_pass_pre_gate_but_final_gate_checks_repaired_doc(self):
+        raw = doc(difficulty_local_score=0, difficulty_global_score=11, difficulty_local="hard")
+        self.assertTrue(validate_question(raw, "multiple_choice", pre_translation=True)[0])
+        self.assertFalse(validate_question(raw, "multiple_choice")[0])
+        repaired = doc(difficulty_local_score=1, difficulty_global_score=10, difficulty_local="Zor")
+        self.assertTrue(validate_question(repaired, "multiple_choice")[0])
+
     def test_generator_regenerates_defective_source_before_translation(self):
         from tests.test_dedup_gate_flow import run_generator, other_payload
         broken = payload()

@@ -134,15 +134,16 @@ def validate_question(
         warn("unknown_country", country)
 
     # --- difficulty ---
-    for key in ("difficulty", "difficulty_local", "difficulty_global"):
-        if doc.get(key) not in (None, *DIFFICULTY_LABELS):
-            bad("bad_difficulty", f"{key}={doc.get(key)!r}")
-    for key in ("difficulty_local_score", "difficulty_global_score"):
-        value = doc.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10):
-            bad("bad_difficulty", f"{key}={value!r}")
-    if not (doc.get("difficulty") or doc.get("difficulty_local") or doc.get("difficulty_profile")):
-        warn("missing_difficulty", "no difficulty fields")
+    if not pre_translation:  # generator repairs/clamps these after the source check
+        for key in ("difficulty", "difficulty_local", "difficulty_global"):
+            if doc.get(key) not in (None, *DIFFICULTY_LABELS):
+                bad("bad_difficulty", f"{key}={doc.get(key)!r}")
+        for key in ("difficulty_local_score", "difficulty_global_score"):
+            value = doc.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 10):
+                bad("bad_difficulty", f"{key}={value!r}")
+        if not (doc.get("difficulty") or doc.get("difficulty_local") or doc.get("difficulty_profile")):
+            warn("missing_difficulty", "no difficulty fields")
 
     # --- visual ---
     if not pre_translation and doc.get("is_visual_question") and not str(doc.get("question_image_url") or "").strip():
