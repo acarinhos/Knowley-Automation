@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import cohere
+from core import keep_awake
 from core.stage_timing import stage
 import requests
 from dotenv import load_dotenv
@@ -107,7 +108,9 @@ class AllProvidersCoolingDown(RuntimeError):
         quota_limited: bool = False,
         retryable: bool = True,
         provider_errors: Optional[Dict[str, str]] = None,
+        limit_reset_at: Optional[float] = None,
     ):
+        self.limit_reset_at = limit_reset_at  # wall-clock epoch when every remaining provider is only waiting on a usage limit
         self.provider_errors = dict(provider_errors or {})  # provider -> redacted summary (<=300 chars)
         self.retry_after = max(1, int(retry_after))
         self.quota_limited = quota_limited
@@ -458,6 +461,19 @@ def _is_timeout_error(error: Exception) -> bool:
     )
 
 
+def _is_connection_error(error: Optional[BaseException]) -> bool:
+    for _ in range(6):
+        if error is None:
+            return False
+        text = str(error).casefold()
+        if isinstance(error, (requests.ConnectionError, ConnectionError)) or any(
+                marker in text for marker in ("connection error", "connecterror", "name resolution", "getaddrinfo",
+                                              "network is unreachable", "connection reset", "connection aborted")):
+            return True
+        error = getattr(error, "original_error", None) or error.__cause__
+    return False
+
+
 # --- Claude Code CLI provider (optional, never auto-selected) -------------------------------------------------
 _CLAUDE_ENV_KEEP = {"PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "APPDATA", "LOCALAPPDATA",
                     "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "HOME", "USERPROFILE", "HOMEDRIVE",
@@ -510,9 +526,86 @@ def _classify_claude_output(text: str, whole: bool = False) -> Optional[str]:
     if _CLAUDE_LOGIN_RE.search(text):
         return _CLAUDE_LOGIN_REASON
     if _CLAUDE_LIMIT_RE.search(text):
-        reset = re.search(r"resets?(?: at)?\s+([^.\n(]{1,30})", text, re.I)
-        return "Claude abonelik kullanım limiti doldu" + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
+        reset = re.search(r"resets?(?: at)?\s+([^.\n]{1,50})", text, re.I)  # keeps a trailing "(Europe/Istanbul)"
+        return CLAUDE_LIMIT_REASON + (f" (sıfırlanma: {reset.group(1).strip()})" if reset else "")
     return None
+
+
+CLAUDE_LIMIT_REASON = "Claude abonelik kullanım limiti doldu"
+_MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+_WEEKDAYS = {d: i for i, d in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"))}
+_RESET_TIME_RE = re.compile(r"(?<![\d:])(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b|(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)\b", re.I)
+_RESET_DATE_RE = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b", re.I)
+_RESET_WEEKDAY_RE = re.compile(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", re.I)
+_RESET_TZ_RE = re.compile(r"\(([A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)*)\)")
+
+
+def parse_limit_reset(text: str, now: Optional[float] = None) -> Optional[float]:
+    """Epoch of the next reset named in "... resets 3pm", "resets 3:30pm (Europe/Istanbul)", "resets Nov 20, 2pm",
+    "resets Mon 9am", "resets 15:00"; None when it cannot be read or is implausible (> 8 days away).
+
+    Without a "(Zone)" the machine's local zone is used (also when the zone database is unavailable on Windows).
+    """
+    from zoneinfo import ZoneInfo
+    now = time.time() if now is None else now
+    match = re.search(r"resets?(?: at)?\s+(.*)", text or "", re.I | re.S)
+    body = match.group(1) if match else (text or "")
+    tz = None
+    zone = _RESET_TZ_RE.search(body)
+    if zone:
+        try:
+            tz = timezone.utc if zone.group(1).upper() in {"UTC", "GMT", "Z"} else ZoneInfo(zone.group(1))
+        except Exception:  # no tzdata on Windows: Istanbul has been fixed UTC+3 since 2016, otherwise use the local zone
+            tz = timezone(timedelta(hours=3)) if zone.group(1) in ("Europe/Istanbul", "Asia/Istanbul") else None
+        body = _RESET_TZ_RE.sub(" ", body)
+    current = datetime.fromtimestamp(now, tz) if tz else datetime.fromtimestamp(now).astimezone()
+    clock = _RESET_TIME_RE.search(body)
+    if not clock:
+        return None
+    if clock.group(1):
+        hour, minute = int(clock.group(1)) % 12, int(clock.group(2) or 0)
+        if not 1 <= int(clock.group(1)) <= 12 or minute > 59:
+            return None
+        hour += 12 if clock.group(3).lower() == "p" else 0
+    else:
+        hour, minute = int(clock.group(4)), int(clock.group(5))
+    day = _RESET_DATE_RE.search(body)
+    try:
+        if day:
+            month, dom = _MONTHS[day.group(1).lower()[:3]], int(day.group(2))
+            target = current.replace(month=month, day=dom, hour=hour, minute=minute, second=0, microsecond=0)
+            if target < current - timedelta(days=1):
+                target = target.replace(year=target.year + 1)
+        else:
+            target = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            week = _RESET_WEEKDAY_RE.search(body)
+            if week:
+                target += timedelta(days=(_WEEKDAYS[week.group(1).lower()[:3]] - current.weekday()) % 7)
+            if target <= current:
+                target += timedelta(days=7 if week else 1)
+    except ValueError:
+        return None
+    result = target.timestamp()
+    return result if 0 < result - now <= 8 * 86400 else None
+
+
+def claude_limit_retry_at(error: Optional[BaseException], hits: int = 1, now: Optional[float] = None) -> float:
+    """Wall-clock time to try Claude again after a usage-limit error: the parsed reset (+60 s), else 5 h + 60 s.
+
+    ``hits`` = consecutive limit errors without a success; from the 2nd on the wait is at least 15 min doubling to 2 h,
+    so a mis-parsed or still-limited reset never turns into a tight retry loop.
+    """
+    now = time.time() if now is None else now
+    reason = claude_failure_reason(error) or ""
+    reset = parse_limit_reset(reason, now) or parse_limit_reset(str(error or ""), now)
+    wait = (reset - now + 60) if reset else _float_env("CLAUDE_LIMIT_DEFAULT_WAIT_SECONDS", 5 * 3600.0) + 60
+    if hits >= 2:
+        wait = max(wait, min(900.0 * 2 ** (hits - 2), 7200.0))
+    return now + max(60.0, wait)
+
+
+def is_claude_limit_reason(reason: Optional[str]) -> bool:
+    return bool(reason) and reason.startswith(CLAUDE_LIMIT_REASON)
 
 
 class ClaudeSlotTimeout(TimeoutError):
@@ -739,6 +832,8 @@ class MultiLLMManager:
         self._provider_cooldown_quota: Dict[str, bool] = {}
         self._provider_429_count: Dict[str, int] = {}
         self._provider_disabled_reason: Dict[str, str] = {}
+        self._provider_limit_until: Dict[str, float] = {}  # wall-clock retry time of a usage-limit cooldown (not a disable)
+        self._claude_limit_hits = 0  # consecutive Claude limit errors without a success
         self._primary_timeouts = 0
         self.usage: Dict[str, Dict[str, Any]] = {}
         self.last_call: Dict[str, Any] = {}
@@ -1389,18 +1484,25 @@ class MultiLLMManager:
                     self._provider_cooldown_retryable.pop(provider, None)
                     self._provider_cooldown_quota.pop(provider, None)
                     self._provider_429_count.pop(provider, None)
+                    self._provider_limit_until.pop(provider, None)
+                    if provider == "claude":
+                        self._claude_limit_hits = 0
                     if provider == self.primary_provider:
                         self._primary_timeouts = 0
                 return data
             except Exception as exc:
                 self._record_error(provider, exc)
-                self._record_health(
-                    provider,
-                    time.monotonic() - call_started,
-                    "timeout" if _is_timeout_error(exc)
-                    else "429" if getattr(exc, "status_code", None) == 429 or "429" in str(exc)
-                    else "error",
-                )
+                # Right after the machine woke from sleep, instant timeouts/connection errors say nothing about the provider.
+                woke = keep_awake.recently_resumed() and (
+                    _is_timeout_error(exc) or _caused_by_timeout(exc) or _is_connection_error(exc))
+                if not woke:
+                    self._record_health(
+                        provider,
+                        time.monotonic() - call_started,
+                        "timeout" if _is_timeout_error(exc)
+                        else "429" if getattr(exc, "status_code", None) == 429 or "429" in str(exc)
+                        else "error",
+                    )
                 billing = _is_billing_error(exc)
                 with self._lock:
                     # A 429 that lands while an earlier 429's cooldown is still
@@ -1417,7 +1519,9 @@ class MultiLLMManager:
                             cooldown = int(_float_env("TRANSLATION_TIMEOUT_COOLDOWN_SECONDS", 5.0))
                         if getattr(exc, "short_window", False):
                             cooldown += 1 + int(random.random() * 2)  # small jitter past the hinted window
-                    if provider == self.primary_provider:
+                    if woke:
+                        cooldown = min(cooldown, int(_float_env("SLEEP_RESUME_COOLDOWN_SECONDS", 3.0)))
+                    elif provider == self.primary_provider:
                         # Two consecutive primary timeouts: long cooldown so calls stop paying the full timeout each.
                         slot_wait = any(isinstance(e, ClaudeSlotTimeout) for e in (exc, getattr(exc, "original_error", None)))
                         if not slot_wait:  # local slot congestion is not a slow primary
@@ -1446,7 +1550,17 @@ class MultiLLMManager:
                     for marker in ("unauthorized", "invalid api key", "invalid_api_key", "authentication failed")
                 )
                 claude_reason = claude_failure_reason(exc) if provider == "claude" else None
-                if claude_reason:
+                if is_claude_limit_reason(claude_reason):
+                    # Subscription limit: not a permanent failure. Cool down until the reset and let other providers work.
+                    with self._lock:
+                        self._claude_limit_hits += 1
+                        retry_at = claude_limit_retry_at(exc, self._claude_limit_hits)
+                        self._provider_limit_until[provider] = retry_at
+                        self._provider_cooldown_until[provider] = retry_at
+                    status_label = claude_reason
+                    logger.warning("Claude limiti doldu; %.1f saat sonra yeniden denenecek (diğer sağlayıcılarla devam).",
+                                   (retry_at - time.time()) / 3600)
+                elif claude_reason:
                     with self._lock:
                         self._provider_disabled_reason[provider] = claude_reason
                     status_label = claude_reason
@@ -1500,6 +1614,7 @@ class MultiLLMManager:
             disabled_snapshot = dict(self._provider_disabled_reason)
             cooldown_snapshot = dict(self._provider_cooldown_until)
             quota_snapshot = dict(self._provider_cooldown_quota)
+            limit_snapshot = dict(self._provider_limit_until)
         recovering_providers = [
             provider
             for provider in self.providers
@@ -1525,9 +1640,15 @@ class MultiLLMManager:
             )
             for provider in self.providers
         )
+        # Only subscription-limit cooldowns are left to wait for: the caller may wait until the reset.
+        limit_reset_at = (
+            min(limit_snapshot[p] for p in recovering_providers)
+            if recovering_providers and all(limit_snapshot.get(p, 0.0) > now for p in recovering_providers) else None
+        )
         raise AllProvidersCoolingDown(
             min(remaining) if remaining else 30,
             "Tüm LLM sağlayıcıları hata verdi. " + " | ".join(errors),
+            limit_reset_at=limit_reset_at,
             quota_limited=all_providers_quota_blocked,
             # Any provider that is merely cooling will recover: pause and resume, do not abort.
             retryable=bool(recovering_providers),

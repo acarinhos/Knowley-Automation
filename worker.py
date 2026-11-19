@@ -23,6 +23,7 @@ from database.db_manager import init_firebase, generate_question_hash, get_stora
 from firebase_admin import firestore
 from core.llm_manager import MultiLLMManager
 from core import stage_timing
+from core.keep_awake import keep_awake
 from core.llm_manager import AllProvidersCoolingDown
 from core.sheet_algorithm import SheetAlgorithmRepository, get_sheet_algorithm_repository
 from core.translation_service import COUNTRY_LANGUAGE_CODES, SUPPORTED_LANGUAGE_CODES, TranslationIncompleteError
@@ -87,6 +88,23 @@ def outage_max_wait_seconds() -> int:
         return max(0, int(os.getenv("LLM_OUTAGE_MAX_WAIT_SECONDS", "1800")))
     except ValueError:
         return 1800
+
+
+def limit_max_wait_seconds() -> int:
+    """LLM_LIMIT_MAX_WAIT_SECONDS: total wall-clock wait tolerated for a Claude usage limit reset (default 8 h)."""
+    try:
+        return max(0, int(os.getenv("LLM_LIMIT_MAX_WAIT_SECONDS", "28800")))
+    except ValueError:
+        return 28800
+
+
+def format_wait(seconds: float) -> str:
+    minutes = max(0, int(seconds // 60))
+    return f"{minutes // 60} sa {minutes % 60} dk" if minutes >= 60 else f"{minutes} dk" if minutes else f"{int(seconds)} sn"
+
+
+LIMIT_STATUS_EVERY_SECONDS = 900.0  # one status event/log per 15 min while waiting for a limit reset
+LIMIT_WAIT_SLICE_SECONDS = 30.0  # wait in short wall-clock slices: stop is prompt and the remainder is recomputed after sleep
 
 
 def provider_reasons(err: AllProvidersCoolingDown) -> str:
@@ -380,7 +398,13 @@ def _choose_sheet_localization_country(repository: SheetAlgorithmRepository) -> 
     return random.choice(countries)
 
 
-def run_generation(
+def run_generation(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+    """Run a production job (see ``_run_generation``) without letting the machine sleep (KEEP_AWAKE=0 disables)."""
+    with keep_awake():
+        return _run_generation(*args, **kwargs)
+
+
+def _run_generation(
     options: GenerationOptions,
     *,
     stop_event: Optional[threading.Event] = None,
@@ -634,6 +658,8 @@ def run_generation(
 
 
     outage_since: List[Optional[float]] = [None]  # monotonic start of the current consecutive all-provider outage
+    outage_wall: List[Optional[float]] = [None]  # same start on the wall clock (survives PC sleep); used for limit waits
+    limit_emit_at: List[float] = [0.0]  # wall time of the last limit-wait status event (rate limit)
 
     def _run_item(plan):
         nonlocal produced_count, duplicate_count, quarantined_count, failed_count, resolved_image_service
@@ -698,6 +724,7 @@ def run_generation(
 
                     with lock:
                         outage_since[0] = None  # providers answered: outage over (success or duplicate)
+                        outage_wall[0] = None
                     if visual_question:
                         with stage_timing.stage("image"), resolve_lock:  # one resolver, one resolve() at a time
                             if resolved_image_service is None:
@@ -898,6 +925,32 @@ def run_generation(
                     if isinstance(err, AllProvidersCoolingDown):
                         retryable = bool(err.retryable)
                         reasons = provider_reasons(err)
+                        limit_at = getattr(err, "limit_reset_at", None)
+                        if limit_at and retryable:  # only a Claude usage limit is left: wait for its reset
+                            now_wall = time.time()
+                            remaining = max(0.0, limit_at - now_wall)
+                            with lock:
+                                if outage_wall[0] is None:
+                                    outage_wall[0] = now_wall
+                                waited = now_wall - outage_wall[0]
+                                emit_due = now_wall - limit_emit_at[0] >= LIMIT_STATUS_EVERY_SECONDS
+                                if emit_due:
+                                    limit_emit_at[0] = now_wall
+                            if waited + remaining > limit_max_wait_seconds():
+                                raise RuntimeError(
+                                    f"Claude kullanım limiti doldu; sıfırlanmaya {format_wait(remaining)} var "
+                                    f"(bekleme üst sınırı {format_wait(limit_max_wait_seconds())}); üretim işi durduruldu."
+                                ) from err
+                            if emit_due:
+                                message = (f"Claude limiti doldu, {format_wait(remaining)} sonra otomatik devam "
+                                           f"({time.strftime('%H:%M', time.localtime(limit_at))}); kalan süre {format_wait(remaining)}.")
+                                logging.warning(message)
+                                _emit(on_event, "provider_unavailable", index=item_index, retry_after=int(remaining),
+                                      limit_reset_at=limit_at, message=message)
+                            attempt -= 1  # a usage limit is not an item failure
+                            with stage_timing.stage("provider_wait"):
+                                stop_event.wait(min(remaining + 1, LIMIT_WAIT_SLICE_SECONDS) + (random.uniform(0, 3) if concurrency > 1 else 0))
+                            continue
                         wait_sec = min(90, max(1, err.retry_after + 1))
                         with lock:
                             if outage_since[0] is None:

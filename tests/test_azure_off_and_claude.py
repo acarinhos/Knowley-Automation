@@ -269,15 +269,21 @@ class ClaudeProviderTests(unittest.TestCase):
         self.assertIn("LLM_PRIMARY_PROVIDER", logs.output[0])
 
     def test_failure_classification_disables_provider(self):
-        for text, expect in [("Not logged in · Please run /login", "giriş yapılmamış"),
-                             ("Claude usage limit reached. Your limit will reset at 5pm", "doldu"),
-                             ("5-hour limit reached", "doldu")]:
-            manager = self.manager("claude", True)
+        for text in ("Claude usage limit reached. Your limit will reset at 5pm", "5-hour limit reached"):
+            manager = self.manager("claude", True)  # usage limit: cooldown until reset, never a permanent disable
             manager.providers = ["claude"]
             with patch.object(lm, "run_claude_cli", side_effect=lm.ClaudeCLIError(text, lm._classify_claude_output(text))):
                 with self.assertRaises(Exception):
                     manager.generate_trivia("s", "u")
-            self.assertIn(expect, manager._provider_disabled_reason["claude"])
+            self.assertNotIn("claude", manager._provider_disabled_reason)
+            self.assertIn("claude", manager._provider_limit_until)
+        text = "Not logged in · Please run /login"
+        manager = self.manager("claude", True)
+        manager.providers = ["claude"]
+        with patch.object(lm, "run_claude_cli", side_effect=lm.ClaudeCLIError(text, lm._classify_claude_output(text))):
+            with self.assertRaises(Exception):
+                manager.generate_trivia("s", "u")
+        self.assertIn("giriş yapılmamış", manager._provider_disabled_reason["claude"])
         manager = self.manager("claude", True)
         manager.providers = ["claude"]
         with patch.object(lm, "run_claude_cli", side_effect=RuntimeError("claude CLI exit 2: boom")):
