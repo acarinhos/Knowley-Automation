@@ -544,18 +544,33 @@ def _claude_child_env() -> Dict[str, str]:
     }
 
 
-@functools.lru_cache(maxsize=None)
+_claude_ready_cache: Dict[str, Any] = {"value": None, "at": 0.0}
+CLAUDE_NOT_READY_TTL = 60.0  # a False result is rechecked after this, so `claude auth login` is picked up without restart
+
+
 def claude_ready() -> bool:
-    """CLI present AND logged in (`claude auth status`); False on any problem. Cached per process."""
+    """CLI present AND logged in (`claude auth status`); False on any problem. True is cached per process, False for 60 s."""
+    cached = _claude_ready_cache["value"]
+    if cached is True or (cached is False and time.monotonic() - _claude_ready_cache["at"] < CLAUDE_NOT_READY_TTL):
+        return cached
+    value = False
     cmd = claude_cmd()
-    if not cmd:
-        return False
-    try:
-        result = subprocess.run([cmd, "auth", "status"], capture_output=True, text=True, timeout=30,
-                                env=_claude_child_env())
-        return bool(json.loads(result.stdout).get("loggedIn"))
-    except Exception:
-        return False
+    if cmd:
+        try:
+            result = subprocess.run([cmd, "auth", "status"], capture_output=True, text=True, timeout=30,
+                                    env=_claude_child_env())
+            value = bool(json.loads(result.stdout).get("loggedIn"))
+        except Exception:
+            value = False
+    _claude_ready_cache.update(value=value, at=time.monotonic())
+    return value
+
+
+def _claude_ready_cache_clear() -> None:
+    _claude_ready_cache.update(value=None, at=0.0)
+
+
+claude_ready.cache_clear = _claude_ready_cache_clear  # same helper name the lru_cache version had
 
 
 def _kill_process_tree(proc: Any) -> None:

@@ -142,3 +142,33 @@ class ClaudeSelectionTests(unittest.TestCase):
             self.assertEqual(save.call_args[0][0], ["groq", "claude"])
             self.assertEqual(apply.call_args[0][0], ["groq", "claude"])
             self.assertEqual(job.models["claude"], ["haiku"])
+
+
+class ProviderPayloadAndReadyCacheTests(unittest.TestCase):
+    def test_bad_payloads_are_value_errors(self):
+        import ui_server
+
+        job = ui_server.JobManager.__new__(ui_server.JobManager)
+        for sel, models in ((None, None), ("gemini", None), ([1], None), (["groq"], ["x"]), (["groq"], {"groq": "x"})):
+            with self.assertRaises(ValueError):
+                job.set_providers(sel, models)
+
+    def test_claude_ready_false_expires_true_sticks(self):
+        from core import llm_manager as lm
+
+        lm.claude_ready.cache_clear()
+        self.addCleanup(lm.claude_ready.cache_clear)
+        calls = []
+
+        def run(*a, **k):
+            calls.append(1)
+            return type("R", (), {"stdout": json.dumps({"loggedIn": len(calls) > 1})})()
+
+        with patch.object(lm, "claude_cmd", return_value="claude"), patch.object(lm.subprocess, "run", run):
+            self.assertFalse(lm.claude_ready())
+            self.assertFalse(lm.claude_ready())
+            self.assertEqual(len(calls), 1)  # False cached within the TTL
+            lm._claude_ready_cache["at"] -= lm.CLAUDE_NOT_READY_TTL + 1
+            self.assertTrue(lm.claude_ready())
+            self.assertTrue(lm.claude_ready())
+            self.assertEqual(len(calls), 2)  # True cached for good
