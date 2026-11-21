@@ -4,13 +4,16 @@ import unittest
 from unittest.mock import patch
 
 import ui_tkinter
+from core import llm_settings
+
+PROVIDERS = llm_settings.PROVIDERS
 
 
 def _app():
     try:
         with patch.object(ui_tkinter.KnowleyTkinterApp, "_load_initial_data", lambda self: None), \
                 patch("ui_tkinter.load_llm_selection", lambda: ["gemini", "groq"]), \
-                patch("ui_server.load_selection", lambda: ["gemini", "groq"]):
+                patch("ui_server.load_selection", lambda: ["gemini", "groq"]),                 patch("ui_tkinter.load_llm_models", lambda: llm_settings.validate_models(None, PROVIDERS)),                 patch("ui_server.load_models", lambda: llm_settings.validate_models(None, PROVIDERS)),                 patch("ui_tkinter.load_use_azure", lambda: False):  # hermetic: never read the local ui_llm_providers.json
             app = ui_tkinter.KnowleyTkinterApp()
     except tkinter.TclError as exc:  # no display available
         raise unittest.SkipTest(f"Tk unavailable: {exc}")
