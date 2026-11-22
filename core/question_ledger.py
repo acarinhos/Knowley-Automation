@@ -3,9 +3,9 @@
 Fingerprint = normalized source-language question + correct answer text. Similarity = token-set Jaccard, guarded by
 the question's number/operator signature (12+7 vs 12-7 vs 13+7 are never "similar") and answer-token overlap.
 Thresholds: MCQ 0.8; true/false, fill-blank and numeric questions 0.9 (short statements / one-word swaps are distinct).
-Same-answer rules (Y2): same correct answer + one question's content tokens containing the other's with Jaccard >=
-DEDUP_SAME_ANSWER_THRESHOLD (default 0.5) is a duplicate even when the size ratio would let it through; and at most DEDUP_MAX_SAME_ANSWER
-(default 4, 0 = off; numeric answers exempt) entries may share one correct answer within a (category, subcategory).
+Same-answer rules (Y2): same correct answer + question content-token Jaccard > DEDUP_SAME_ANSWER_THRESHOLD
+(default 0.6, strict: a one-token swap such as "world"/"Europe" scores exactly 0.6 and stays distinct) is a duplicate; and at most
+DEDUP_MAX_SAME_ANSWER (default 6, 0 = off; numeric answers exempt) entries may share one correct answer within a (category, subcategory).
 Index = token -> entry postings (rare tokens only), so a check is ~ms at 20k entries.
 Persistence = append-only JSONL (local only; Firestore is read, never written here).
 """
@@ -26,8 +26,8 @@ logger = logging.getLogger("QuestionLedger")
 DEFAULT_THRESHOLD = 0.8
 DEFAULT_STRICT_THRESHOLD = 0.9
 DEFAULT_SYNC_TIMEOUT_S = 60.0
-DEFAULT_SAME_ANSWER_THRESHOLD = 0.5
-DEFAULT_MAX_SAME_ANSWER = 4
+DEFAULT_SAME_ANSWER_THRESHOLD = 0.6
+DEFAULT_MAX_SAME_ANSWER = 6
 DEFAULT_REREAD_S = 30.0
 _QSTOP = frozenset("which what who whom whose where when how is are was were the a an of in to by for and as on at from "
                    "with that this it its be known did does do called name".split())
@@ -210,9 +210,9 @@ class QuestionLedger:
             inter = len(fp.tokens & other.tokens)
             if fp.answer and other.answer and fp.answer.isdisjoint(other.answer):
                 continue
-            if fp.answer and fp.answer == other.answer and fp.qtype != TRUE_FALSE:
+            if fp.answer and fp.answer == other.answer and fp.qtype != TRUE_FALSE and len(fp.sig) < 2:  # 2+ numbers = arithmetic template: a swapped noun is a new question
                 a, b = fp.content_tokens(), other.content_tokens()
-                if len(a | b) >= 2 and (a <= b or b <= a) and len(a & b) / len(a | b) >= self.same_answer_threshold:  # one side extends the other; swapped entities keep the strict rule
+                if len(a | b) >= 2 and len(a & b) / len(a | b) > self.same_answer_threshold:
                     return entry[0], len(a & b) / len(a | b)  # same answer + largely the same question
             if inter != min(n, m) and min(n, m) / max(n, m) < threshold:  # containment (one side extends the other) skips the size ratio
                 continue
@@ -255,7 +255,13 @@ class QuestionLedger:
         with self._lock:
             idx = self._pending.pop(token, None)
             if idx is not None:
+                fp = self._entries[idx][1]
                 self._entries[idx] = None
+                bucket = self._by_answer.get(fp.answer_key()) if fp.answer else None
+                if bucket and idx in bucket:  # released reservations must not accumulate
+                    bucket.remove(idx)
+                    if not bucket:
+                        del self._by_answer[fp.answer_key()]
 
     def _row(self, doc_id: str, collection: str, fp: Fingerprint) -> Dict[str, Any]:
         return {"i": doc_id, "c": collection, "l": fp.lang, "k": fp.qtype, "q": sorted(fp.tokens),

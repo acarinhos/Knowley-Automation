@@ -41,7 +41,7 @@ def verify_answer(manager: Any, content: Mapping[str, Any], letter: str) -> Opti
     """Raises AnswerRejected on an explicit bad verdict; returns the verdict string, or None when the check was skipped."""
     providers = [p for p in os.getenv("QUESTION_VERIFY_PROVIDERS", DEFAULT_PROVIDERS).split(",") if p.strip()]
     try:
-        data = manager.generate_trivia(SYSTEM, _prompt(content, letter), max_output_tokens=200, providers=providers)
+        data = manager.generate_trivia(SYSTEM, _prompt(content, letter), max_output_tokens=200, providers=providers, fast=True)  # fast: skips recently slow providers, caps API timeouts
     except Exception as exc:  # limit / outage / no provider: never stop production for the verifier
         logger.warning("Doğrulayıcı atlandı (%s): %s", type(exc).__name__, str(exc)[:120])
         return None

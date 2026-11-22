@@ -74,6 +74,7 @@ class VerifierTests(unittest.TestCase):
         m = self.mgr({"verdict": "correct"})
         verify_answer(m, self.C, "A")
         self.assertNotIn("claude", m.generate_trivia.call_args.kwargs["providers"])
+        self.assertTrue(m.generate_trivia.call_args.kwargs["fast"])
 
     def test_manager_providers_restriction(self):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "x", "COHERE_API_KEY": "y"}):
@@ -137,7 +138,31 @@ class SameAnswerDedupTests(unittest.TestCase):
         led = self.ledger()
         led.check_and_reserve(fp("Which planet is closest to the Sun?", "Mercury"))
         with self.assertRaises(DuplicateQuestionError):
-            led.check_and_reserve(fp("What is the closest planet to the Sun in our solar system?", "Mercury"))
+            led.check_and_reserve(fp("Which is the planet closest to the Sun?", "Mercury"))
+        led.check_and_reserve(fp("Which Roman god was the messenger of the gods?", "Mercury"))  # different question, same answer
+
+    def test_jaws_paraphrase_is_duplicate_and_distinct_angles_pass(self):
+        led = self.ledger()
+        led.check_and_reserve(fp("1975 Spielberg film features a great white shark", "Jaws"))
+        with self.assertRaises(DuplicateQuestionError):
+            led.check_and_reserve(fp("Spielberg film from 1975 is about a great white shark", "Jaws"))
+        led.check_and_reserve(fp("Who ruled the Greek gods from Mount Olympus?", "Zeus"))
+        with self.assertRaises(DuplicateQuestionError):
+            led.check_and_reserve(fp("Who ruled the Greek gods on Mount Olympus?", "Zeus"))
+        led.check_and_reserve(fp("Which Greek god hurled lightning bolts?", "Zeus"))
+        led.check_and_reserve(fp("Which Titan holds up the sky?", "Atlas"))
+        led.check_and_reserve(fp("Atlas holds up the sky; which mythological race is he?", "Titan"))  # reversed question
+        led.check_and_reserve(fp("Capital of France?", "Paris"))
+        with self.assertRaises(DuplicateQuestionError):
+            led.check_and_reserve(fp("What is the capital of France?", "Paris"))
+
+    def test_by_answer_index_does_not_leak_on_release(self):
+        led = self.ledger()
+        for i in range(300):
+            led.release(led.check_and_reserve(fp(f"Unique question number {i} topic{i}?", "Zeus")))
+        self.assertEqual(sum(len(v) for v in led._by_answer.values()), 0)
+        led.check_and_reserve(fp("A committed zeus question alpha?", "Zeus"))
+        self.assertEqual(sum(len(v) for v in led._by_answer.values()), 1)
 
     def test_different_angle_same_answer_and_swapped_entity_stay_distinct(self):
         led = self.ledger()
