@@ -152,6 +152,7 @@ def panel(tmp_path, monkeypatch):
     for n in ("OUT",):
         monkeypatch.setattr(u, n, tmp_path)
     monkeypatch.setattr(u, "PREFS", tmp_path / "ui_prefs.json")
+    monkeypatch.setattr(u, "global_llm_defaults", lambda: ([], {}))  # hermetic: never read the host ui_llm_providers.json
     monkeypatch.setattr(u.llm, "claude_ready", lambda: False)
     monkeypatch.setattr(u, "CONSOLE", tmp_path / "console.log")
     monkeypatch.setattr(u, "CONSOLE_ERR", tmp_path / "console.err")
