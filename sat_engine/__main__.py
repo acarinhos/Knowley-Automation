@@ -34,6 +34,7 @@ def main(argv=None) -> int:
     ap.add_argument("--backfill-taxonomy", action="store_true", help="add the new metadata keys to existing Firestore docs (dry run unless --save + env flag; honours --limit/--ids/--plan-out)")
     ap.add_argument("--ids", help="with --backfill-taxonomy: comma list of document ids")
     ap.add_argument("--plan-out", help="with --backfill-taxonomy: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
+    ap.add_argument("--plan-in", help="with --backfill-taxonomy: apply this reviewed plan file exactly (no LLM; still dry run unless --save + env flag)")
     ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
     ap.add_argument("--balance-with-existing", action=argparse.BooleanOptionalAction, default=True,
                     help="plan balance targets against the distribution already in Firestore (read-only) and in the session file (default on)")
@@ -90,7 +91,16 @@ def _dispatch(a, ap, providers) -> int:
         print("\n".join(map(str, fields_doc_files(Path(__file__).parent / "docs"))))
         return 0
     if a.backfill_taxonomy:  # only adds the new metadata keys; never reaches run_session
-        from .store import backfill_taxonomy
+        from .store import apply_taxonomy_plan, backfill_taxonomy
+        if a.plan_in:
+            try:
+                r = apply_taxonomy_plan(a.plan_in, dry_run=not a.save)
+            except Exception as e:  # noqa: BLE001
+                print(f"backfill-taxonomy plan reddedildi/başarısız: {type(e).__name__}: {str(e)[:200]}")
+                return 1
+            print(f"backfill-taxonomy --plan-in ({'DRY RUN' if r['dry_run'] else 'WRITE'}): plandaki doc {r['plan_docs']}, yazılacak doc {r['to_update']}, "
+                  f"yok/atlanan {r['missing']}, değişmeyen {r['unchanged']}, geçersiz değer {r['invalid']}, yazılan {r['updated']}, başarısız {r['failed']}\nkeys: {r['keys']}")
+            return 0
         try:
             r = backfill_taxonomy(dry_run=not a.save, limit=a.limit, ids=a.ids.split(",") if a.ids else None, plan_out=a.plan_out, providers=providers)
         except Exception as e:  # noqa: BLE001

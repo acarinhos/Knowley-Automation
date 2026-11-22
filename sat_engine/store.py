@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -108,6 +110,7 @@ def backfill_tur(dry_run: bool = True, db=None) -> dict:
 
 
 TAXONOMY_PLAN = Path(__file__).parent / "output" / "taxonomy_backfill_plan.json"
+PLAN_VERSION = 1
 _BF_FIELDS = ["section", "tur", "module", "difficulty", "domain", "skill", "passage", "stem", "options", "answer_type", "correct_answer", "visual.spec.kind", *NEW_FIELDS]
 
 
@@ -115,7 +118,6 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
                       providers=None, classify=None, progress=print) -> dict:
     """Add ONLY the new metadata keys to existing docs. Read-only select; derived fields by code, the rest via the LLM classifier.
     Updates (never creates/deletes, never touches other fields, skips docs whose values already match) need dry_run=False AND the env flag."""
-    import json
     from collections import Counter
 
     from . import classify as _cls
@@ -151,7 +153,6 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
         plan[i]["difficulty_score"] = final[i]["difficulty_score"] = sc
         stats["difficulty_score:respread"] += 1
     out = Path(plan_out) if plan_out else TAXONOMY_PLAN
-    out.parent.mkdir(parents=True, exist_ok=True)
     dist = {k: dict(Counter(str(x) for r in final.values() for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)]) if x is not None))
             for k in NEW_FIELDS if k not in ("reading_level", "tags")}
     c = {"total": len(docs), "classified_now": len(cls), "unclassified": stats["unclassified"], "to_update": len(plan), "unchanged": len(docs) - len(plan),
@@ -159,12 +160,23 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
          "difficulty_by_band": {b: dict(sorted(Counter(r["difficulty_score"] for r in final.values() if r.get("difficulty") == b and r.get("difficulty_score") is not None).items()))
                                 for b in tx.DIFFICULTY_BANDS},
          "sample": [{"id": i[:8], "section": final[i]["section"], "skill": final[i].get("skill"), **u} for i, u in list(plan.items())[:10]]}
-    out.write_text(json.dumps({"summary": {k: c[k] for k in ("total", "to_update", "fallbacks", "distribution", "difficulty_by_band")}, "updates": plan}, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
+    _write_plan(out, {"plan_version": PLAN_VERSION, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                      "summary": {k: c[k] for k in ("total", "to_update", "fallbacks", "distribution", "difficulty_by_band")}, "updates": plan})
     if dry_run or not is_truthy(get_env(WRITES_ENV)):
         return c
     c["dry_run"] = False
-    refs = {d.id: d.reference for d, _ in docs}
+    _commit_updates(db, {d.id: d.reference for d, _ in docs}, plan, c, progress)
+    return c
+
+
+def _write_plan(out: Path, obj: dict) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(out)  # atomic: a crash never leaves a half-written plan
+
+
+def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
     items = list(plan.items())
     for i in range(0, len(items), 400):
         chunk = items[i:i + 400]
@@ -184,4 +196,66 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
                     c["failed"] += 1
                     c["failed_ids"].append(k)
         progress(f"taxonomy backfill: {c['updated']}/{len(items)} written, {c['failed']} failed")
+
+
+def _valid(k: str, x, v: dict) -> bool:
+    """Is plan value `x` for key `k` acceptable for doc `v`? Same rules as the classifier/derive path; no LLM, no classifier import."""
+    isint = lambda y: isinstance(y, int) and not isinstance(y, bool)  # noqa: E731
+    if k in tx.DERIVED:
+        return x == tx.derive(v).get(k)  # computed in code: must equal what code derives for this doc
+    if k == "passage_topic": return x in tx.PASSAGE_TOPICS
+    if k == "passage_genre": return x in tx.PASSAGE_GENRES
+    if k == "stem_form": return x == "other" or x in (tx.SKILL_STEM_FORMS.get(v.get("skill")) or tx.STEM_FORMS)  # "other" = the classifier's own fallback
+    if k == "distractor_types": return isinstance(x, list) and 1 <= len(x) <= 3 and all(y in tx.DISTRACTOR_TYPES for y in x)
+    if k == "math_topic": return x in tx.MATH_TOPICS.get(v.get("skill"), ())
+    if k == "context": return x in tx.CONTEXTS
+    if k == "solve_steps": return isint(x) and tx.SOLVE_STEPS_RANGE[0] <= x <= tx.SOLVE_STEPS_RANGE[1]
+    if k == "tags": return isinstance(x, list) and 1 <= len(x) <= tx.MAX_TAGS and all(isinstance(y, str) and y for y in x)
+    if k == "difficulty_score":
+        band = tx.DIFFICULTY_BANDS.get(v.get("difficulty"))
+        return isint(x) and band is not None and band[0] <= x <= band[1]
+    return False
+
+
+def apply_taxonomy_plan(plan_in, dry_run: bool = True, db=None, progress=print) -> dict:
+    """Apply a reviewed plan file EXACTLY: no LLM, no classifier. Per doc only keys missing/None on the doc and valid for it are written;
+    docs gone from Firestore are skipped (never created). Real writes need dry_run=False AND the env flag."""
+    from collections import Counter
+
+    _check_collection(FIRESTORE_COLLECTION)
+    plan = json.loads(Path(plan_in).read_text(encoding="utf-8"))
+    ups, summ = (plan.get("updates"), plan.get("summary")) if isinstance(plan, dict) else (None, None)
+    if not isinstance(ups, dict) or not isinstance(summ, dict) or plan.get("plan_version", PLAN_VERSION) != PLAN_VERSION:
+        raise ValueError("plan: need {summary, updates} (plan_version 1)")
+    want_n = summ.get("to_update", summ.get("total"))  # `total` counts all scanned docs, `to_update` the planned ones
+    if want_n != len(ups):
+        raise ValueError(f"plan: summary count {want_n} != len(updates) {len(ups)}")
+    bad = sorted({k for u in ups.values() for k in (u if isinstance(u, dict) else {"<not a dict>": 0}) if k not in NEW_FIELDS})
+    if bad:
+        raise ValueError(f"plan: keys outside the allowed new-key set: {bad}")
+    db = db or get_db()
+    cur = {d.id: (d.reference, d.to_dict() or {}) for d in read_stream(db.collection(FIRESTORE_COLLECTION).select(_BF_FIELDS))}
+    todo, keys, invalid = {}, Counter(), Counter()
+    missing = sorted(i for i in ups if i not in cur)
+    for i, u in ups.items():
+        if i not in cur:
+            continue
+        v = cur[i][1]
+        upd = {}
+        for k, x in u.items():
+            if v.get(k) is not None or x is None:
+                continue  # never overwrite
+            if _valid(k, x, v):
+                upd[k] = x
+            else:
+                invalid[k] += 1
+        if upd:
+            todo[i] = upd
+            keys.update(upd.keys())
+    c = {"plan_docs": len(ups), "to_update": len(todo), "keys": dict(keys), "missing": len(missing), "missing_ids": missing, "invalid": dict(invalid),
+         "unchanged": len(ups) - len(missing) - len(todo), "updated": 0, "failed": 0, "failed_ids": [], "dry_run": True}
+    if dry_run or not is_truthy(get_env(WRITES_ENV)):
+        return c
+    c["dry_run"] = False
+    _commit_updates(db, {i: cur[i][0] for i in todo}, todo, c, progress)
     return c
