@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .. import report as report_mod
 from ..progress import Progress
 from ..schema import SATQuestion
 from . import generator, originality, planner, verify
@@ -144,13 +145,42 @@ def open_slots(sid: str, output_dir: Path = OUTPUT_DIR, blueprints=None) -> list
             for s in planner.build_plan(seed, blueprints, secs) if str(s.index) not in done]
 
 
+BALANCE_FIELDS = ("passage_topic", "stem_form", "context", "math_topic", "difficulty_score")
+
+
+def balance_summary(questions) -> tuple[dict, list]:
+    """Per-field distribution of the session's questions + flags, from the same thresholds as `--report` (report.taxonomy_report)."""
+    rep, flags = report_mod.taxonomy_report([q.model_dump() for q in questions])
+    counts = {f: rep[f]["counts"] for f in BALANCE_FIELDS}
+    return counts, [x for x in flags if x.split()[0].rstrip(":") in BALANCE_FIELDS]
+
+
+def format_balance(counts: dict, flags: list) -> str:
+    return "\n".join(["balance:"] + [f"  {f}: {c}" for f, c in counts.items() if c] + ["balance flags:"] + ([f"  ! {x}" for x in flags] or ["  none"]))
+
+
+BASELINE_FIELDS = ("section", "skill", "difficulty", "passage_topic", "context", "math_topic", "difficulty_score")
+
+
+def existing_counts() -> dict:
+    """Read-only Firestore baseline (projected fields only). Capped at 20 s; any credential/network/timeout failure -> one warning line and an empty baseline."""
+    try:
+        return planner.counts_from_docs(report_mod.fetch_docs(BASELINE_FIELDS, timeout=20))
+    except Exception as e:  # noqa: BLE001
+        print(f"warning: could not read the Firestore baseline ({type(e).__name__}: {str(e)[:120]}); balancing without existing data", flush=True)
+        return {}
+
+
 def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, dry_run=True,
-                output_dir: Path = OUTPUT_DIR, blueprints=None, store=None, checker=None, workers=10, progress=None) -> dict:
+                output_dir: Path = OUTPUT_DIR, blueprints=None, store=None, checker=None, workers=10, progress=None,
+                existing_counts=None) -> dict:
     seed = random.SystemRandom().randrange(10**6) if seed is None else int(seed)
     sid = f"seed{seed}-{'-'.join(sections)}"
     out = Path(output_dir) / f"{sid}.json"
     done = read_store(out)  # resume: slot index -> accepted question dict
-    plan = planner.build_plan(seed, blueprints, sections)
+    # prior counts = what exists elsewhere (existing_counts) + this session's already accepted items (resume); those slots get no new target
+    plan = planner.build_plan(seed, blueprints, sections, existing_counts=planner.counts_from_docs(done.values(), existing_counts),
+                              skip_targets={int(i) for i in done}, target_limit=limit)
     checker = checker or originality.OriginalityChecker()
     accepted: dict[int, SATQuestion] = {int(i): SATQuestion.model_validate(d) for i, d in done.items()}
     for q in accepted.values():
@@ -169,7 +199,7 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
                     progress.bump(plan[int(i)].section)
 
     def work(s):
-        q, why, note = None, "", ""
+        q, why, note, retried_target = None, "", "", False
         with lock:
             sync()
             if s.index in accepted:
@@ -178,6 +208,13 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
             t0, note = time.monotonic(), ""
             try:
                 cand = generator.generate(s, providers, qid=f"{sid}-{s.index}", feedback=why or None)
+                mm = generator.target_mismatch(s, cand)
+                if mm and not retried_target:  # ONE regeneration with feedback; afterwards keep a valid value (later slots self-correct)
+                    retried_target = True
+                    try:
+                        cand = generator.generate(s, providers, qid=f"{sid}-{s.index}", feedback=mm)
+                    except Exception as e:  # noqa: BLE001
+                        log.info("slot %s target retry failed: %s", s.index, _why(e))
                 ok, why = verify.verify(cand, providers)
                 if ok:
                     with lock:  # check + register atomically so concurrent near-duplicates cannot both pass
@@ -241,6 +278,8 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     if report["rejections"]:
         log.info("rejections by reason: %s", report["rejections"])
     report["output"] = str(out)
+    report["balance"], report["balance_flags"] = balance_summary(qs)
+    progress.balance = report["balance"]
     return report
 
 

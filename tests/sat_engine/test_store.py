@@ -78,7 +78,7 @@ class _BDB:
     def __init__(self, docs): self.docs, self.commits, self.names = docs, 0, []
     def collection(self, n): self.names.append(n); return self
     def select(self, f): assert f == ["section", "tur"]; return self
-    def stream(self): return [_Snap(_Ref(self, k), v) for k, v in self.docs.items()]
+    def stream(self, timeout=None): return [_Snap(_Ref(self, k), v) for k, v in self.docs.items()]
     def batch(self): return _Batch(self)
 
 

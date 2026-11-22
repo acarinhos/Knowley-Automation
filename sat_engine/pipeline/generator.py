@@ -3,14 +3,22 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import uuid
 
 from pydantic import ValidationError
 
 from .. import llm
+from .. import taxonomy as tx
 from ..schema import SATQuestion
 from ..visuals import facts, parse_spec, render_svg
 from .planner import TOPICS
+
+SKILL_STEM_FORMS = tx.SKILL_STEM_FORMS
+TOPIC_HELP = {"literature": "fiction, poetry or literary prose", "history_social_studies": "history, civics, economics, sociology, psychology, geography",
+              "humanities": "arts, music, architecture, philosophy, linguistics, cultural criticism", "science": "natural, physical, life or earth science, technology"}
+CONTEXT_HELP = {"pure_math": "abstract, no story", "science": "a science/engineering scenario", "social_science": "a survey, population, economics or social-study scenario",
+                "real_life": "an everyday scenario (money, travel, sports, cooking, work)"}
 
 SYSTEM = ("You are a veteran College Board Digital SAT item writer. You write ORIGINAL practice questions in the exact "
           "style of the official Digital SAT. Use fresh topics and fresh numbers; never reproduce or paraphrase real exam "
@@ -184,6 +192,31 @@ def build_prompt(slot) -> str:
         "options": "{A,B,C,D} strings" if mcq else "null (student-produced response)",
         "correct_answer": "letter A-D" if mcq else "a single number or fraction like 7/2",
         "explanation": "string"}
+    lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
+    shape["tags"] = f"list of 1-{tx.MAX_TAGS} short lowercase snake_case English keywords"
+    shape["difficulty_score"] = f"integer {lo}-{hi}" + (f" (aim for {slot.target_difficulty_score})" if slot.target_difficulty_score else "")
+    if rw:
+        shape["passage_topic"] = " | ".join(tx.PASSAGE_TOPICS)
+        shape["passage_genre"] = " | ".join(tx.PASSAGE_GENRES)
+        sf = SKILL_STEM_FORMS.get(slot.skill, ())
+        if len(sf) > 1:
+            shape["stem_form"] = " | ".join(sf)
+        shape["distractor_types"] = f"list of 1-3 ways the WRONG options are wrong, from: {' | '.join(tx.DISTRACTOR_TYPES)}"
+    else:
+        shape["math_topic"] = " | ".join(tx.MATH_TOPICS.get(slot.skill, ()))
+        shape["context"] = " | ".join(tx.CONTEXTS)
+        shape["solve_steps"] = f"integer {tx.SOLVE_STEPS_RANGE[0]}-{tx.SOLVE_STEPS_RANGE[1]} (number of solution steps)"
+    targets = []
+    if slot.target_passage_topic:
+        targets.append(f"passage_topic = {slot.target_passage_topic} ({TOPIC_HELP[slot.target_passage_topic]})")
+    if slot.target_math_topic:
+        targets.append(f"math_topic = {slot.target_math_topic}")
+    if slot.target_context:
+        targets.append(f"context = {slot.target_context} ({CONTEXT_HELP[slot.target_context]})")
+    if slot.target_difficulty_score:
+        targets.append(f"difficulty_score = {slot.target_difficulty_score}")
+    meta_rule = ("\nRequired metadata: output the extra JSON fields exactly as listed in the shape, English only, using ONLY the listed values."
+                 + (" The question MUST match these targets: " + "; ".join(targets) + "." if targets else ""))
     extra = ""
     if slot.needs_visual:
         shape["figure"] = "a JSON OBJECT (not a string) figure spec"
@@ -209,15 +242,74 @@ def build_prompt(slot) -> str:
             rules += (f" Put the correct answer at letter {slot.target_key_letter}: correct_answer must be \"{slot.target_key_letter}\", "
                       "and the explanation refers to the options by their actual letters.")
     setting = ""
-    if slot.topic:
-        setting = (f"\nSetting/topic for this item (use it, stay original): {slot.topic}."
+    fixed = slot.target_passage_topic or slot.target_context
+    if slot.topic and slot.target_context != "pure_math":
+        setting = (f"\nSetting/topic for this item ({'optional hint, ignore it if it does not fit the required metadata' if fixed else 'use it'}, stay original): {slot.topic}."
                    + (f" Number seeds to build on (vary freely): {', '.join(map(str, slot.numbers))}." if slot.section == "math" and slot.numbers else ""))
     return (f"Section: {slot.section}; domain: {slot.domain}; skill: {slot.skill}; difficulty: {slot.difficulty}; module {slot.module}.\n"
             f"Abstract pattern (do not copy any source wording): stem pattern={bp.get('stem_pattern')}; "
             f"passage genre={bp.get('passage_genre')}; reasoning steps={bp.get('reasoning_steps')}; "
             f"distractor types={bp.get('distractor_types')}; answer type={'mcq' if mcq else 'grid_in'}.\n"
-            f"{rules}{extra}{setting}\n"
+            f"{rules}{meta_rule}{extra}{setting}\n"
             f"Write a brand-new question on a new topic with new numbers. JSON shape: {json.dumps(shape)}")
+
+
+def _enum(d: dict, key: str, allowed) -> str:
+    v = re.sub(r"[^a-z0-9]+", "_", str(d.get(key) or "").strip().lower()).strip("_")
+    if v not in allowed:
+        raise ValueError(f"{key} {d.get(key)!r} is missing or not allowed; use exactly one of: {', '.join(allowed)}")
+    return v
+
+
+def _int_in(d: dict, key: str, lo: int, hi: int) -> int:
+    try:
+        n = int(d.get(key))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key} must be an integer {lo}-{hi}") from None
+    if not lo <= n <= hi:
+        raise ValueError(f"{key} {n} must be an integer {lo}-{hi}")
+    return n
+
+
+def _soft(fn, *a, default=None):
+    """Optional metadata: a missing/invalid value becomes `default` (the backfill classifier fills it later); never rejects the question."""
+    try:
+        return fn(*a)
+    except ValueError:
+        return default
+
+
+def meta_fields(slot, d: dict) -> dict:
+    """Validate the model-assigned metadata of a NEW question (derived fields are never read from the model).
+    REQUIRED (they drive balance): passage_topic, math_topic, context. SOFT (missing -> None / 'other', no rejection): tags, distractor_types,
+    solve_steps, passage_genre. difficulty_score is clamped into the band of the slot's difficulty."""
+    out = {}
+    if slot.section == "rw":
+        out["passage_topic"] = _enum(d, "passage_topic", tx.PASSAGE_TOPICS)
+        out["passage_genre"] = _soft(_enum, d, "passage_genre", tx.PASSAGE_GENRES, default="other")
+        sf = SKILL_STEM_FORMS.get(slot.skill, tx.STEM_FORMS)
+        out["stem_form"] = sf[0] if len(sf) == 1 else _enum(d, "stem_form", sf)
+        dt = d.get("distractor_types")
+        dt = dt if isinstance(dt, list) else [dt] if dt else []
+        got = list(dict.fromkeys(x for x in (_soft(_enum, {"distractor_types": x}, "distractor_types", tx.DISTRACTOR_TYPES) for x in dt) if x))[:3]
+        out["distractor_types"] = got or None
+    else:
+        out["math_topic"] = _enum(d, "math_topic", tx.MATH_TOPICS.get(slot.skill, ()))
+        out["context"] = _enum(d, "context", tx.CONTEXTS)
+        out["solve_steps"] = _soft(_int_in, d, "solve_steps", *tx.SOLVE_STEPS_RANGE)
+    tags = d.get("tags")
+    tags = [re.sub(r"[^a-z0-9]+", "_", str(x).strip().lower()).strip("_")[:40] for x in tags] if isinstance(tags, list) else []
+    out["tags"] = list(dict.fromkeys(t for t in tags if t))[:tx.MAX_TAGS] or None
+    lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
+    out["difficulty_score"] = min(hi, max(lo, _int_in(d, "difficulty_score", 1, 10)))  # a score outside the band is clamped, not rejected
+    return out
+
+
+def target_mismatch(slot, q) -> str:
+    """Feedback text when the produced passage_topic / math_topic / context differ from the slot targets, else ''."""
+    bad = [f"{f} must be {t!r} (you wrote {getattr(q, f)!r})" for f, t in (("passage_topic", slot.target_passage_topic),
+           ("math_topic", slot.target_math_topic), ("context", slot.target_context)) if t and getattr(q, f) != t]
+    return "; ".join(bad) + ". Rewrite the question so that it truly matches the required metadata" if bad else ""
 
 
 def generate(slot, providers=None, qid: str | None = None, feedback: str | None = None) -> SATQuestion:
@@ -242,5 +334,5 @@ def generate(slot, providers=None, qid: str | None = None, feedback: str | None 
         domain=slot.domain, skill=slot.skill, passage=d.get("passage"), stem=d.get("stem", ""),
         answer_type="grid_in" if slot.blueprint.get("answer_type") == "grid_in" else "mcq",
         options=d["options"] if isinstance(d.get("options"), dict) and d["options"] else None, correct_answer=ans.upper() if len(ans) == 1 else ans,
-        explanation=d.get("explanation", ""), visual=visual,
+        explanation=d.get("explanation", ""), visual=visual, **meta_fields(slot, d),
         meta={"blueprint_id": slot.blueprint.get("id"), **llm.last_used()})

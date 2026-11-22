@@ -23,6 +23,7 @@ class Progress:
         self.done.update(done or {})
         self.start_done = sum(self.done.values())
         self.rejected = self.failed = 0
+        self.balance = None  # per-field distribution, set when a session ends
         self.echo, self.heartbeat = echo, heartbeat
         self.t0 = time.monotonic()
         self.lock = threading.RLock()
@@ -42,7 +43,7 @@ class Progress:
         eta = (total - n) * el / new if new > 0 else None
         return {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "accepted": n, "total": total, "failed": self.failed,
                 "rejected": self.rejected, "sections": {k: {"done": self.done.get(k, 0), "target": v} for k, v in self.targets.items()},
-                "elapsed_s": round(el), "eta_s": None if eta is None else round(eta), "providers": llm.stats()}
+                "elapsed_s": round(el), "eta_s": None if eta is None else round(eta), "providers": llm.stats(), **({"balance": self.balance} if self.balance else {})}
 
     def _write(self):
         if not self.path:

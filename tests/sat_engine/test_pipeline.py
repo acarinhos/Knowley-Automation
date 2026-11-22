@@ -9,6 +9,8 @@ from sat_engine.pipeline import generator, planner, session, verify
 from sat_engine.pipeline.originality import OriginalityChecker, shingles
 from sat_engine.schema import SATQuestion
 
+from tests.sat_engine.meta_helper import meta_for_prompt
+
 FIG = {"kind": "geometry", "shape": "right_triangle", "a": 3, "b": 4, "hypotenuse": 5, "unknown": ["c"]}
 _n = itertools.count()
 
@@ -24,7 +26,7 @@ def fake_llm(solver_choice="B", defensible=("B",), figure_values=None):
             return {"answer": m[1] if m else "10", "choice": solver_choice}
         n = next(_n)
         d = {"passage": None, "stem": f"zq{n}a zq{n}b zq{n}c zq{n}d zq{n}e zq{n}f?",
-             "options": {"A": f"p{n}", "B": f"q{n}", "C": f"r{n}", "D": f"s{n}"}, "correct_answer": "B", "explanation": "x"}
+             "options": {"A": f"p{n}", "B": f"q{n}", "C": f"r{n}", "D": f"s{n}"}, "correct_answer": "B", "explanation": "x", **meta_for_prompt(prompt)}
         if "figure_values" in prompt:
             d["figure"], d["figure_values"] = FIG, figure_values or {"hyp": 5}
         return d
@@ -177,7 +179,8 @@ def test_conventions_requires_named_rules_and_records_them(monkeypatch):
     assert "named" in verify.verify(generator.generate(s))[1]
 
 
-def test_judge_prefers_other_provider():
+def test_judge_prefers_other_provider(monkeypatch):
+    monkeypatch.setattr(llm, "claude_ready", lambda: False)  # host-independent: default_order() must not start with a locally installed claude CLI
     q = SimpleNamespace(meta=SimpleNamespace(provider="gemini"))
     assert verify.judge_providers(q)[0] == "groq" and verify.judge_providers(q)[-1] == "gemini"
     assert verify.judge_providers(q, ["gemini"]) == ["gemini"]

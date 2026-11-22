@@ -8,7 +8,7 @@ from pathlib import Path
 from . import llm
 from .pipeline import run_session
 from .pipeline.importer import import_questions
-from .pipeline.session import OUTPUT_DIR, audit_session, open_slots
+from .pipeline.session import OUTPUT_DIR, audit_session, existing_counts, format_balance, open_slots
 from .progress import Progress
 
 
@@ -31,6 +31,13 @@ def main(argv=None) -> int:
     ap.add_argument("--save-plan", action="store_true", help="print what --save would write to Firestore for --session (read-only, writes nothing)")
     ap.add_argument("--report", action="store_true", help="read-only Firestore report of the SAT collection (counts, breakdowns); add --json for JSON")
     ap.add_argument("--backfill-tur", action="store_true", help="set missing/wrong `tur` on existing Firestore docs (dry run unless --save + env flag)")
+    ap.add_argument("--backfill-taxonomy", action="store_true", help="add the new metadata keys to existing Firestore docs (dry run unless --save + env flag; honours --limit/--ids/--plan-out)")
+    ap.add_argument("--ids", help="with --backfill-taxonomy: comma list of document ids")
+    ap.add_argument("--plan-out", help="with --backfill-taxonomy: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
+    ap.add_argument("--plan-in", help="with --backfill-taxonomy: apply this reviewed plan file exactly (no LLM; still dry run unless --save + env flag)")
+    ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
+    ap.add_argument("--balance-with-existing", action=argparse.BooleanOptionalAction, default=True,
+                    help="plan balance targets against the distribution already in Firestore (read-only) and in the session file (default on)")
     ap.add_argument("--json", action="store_true", help="with --report: print JSON")
     ap.add_argument("--providers", help="comma list, order = preference (gemini,groq,cohere,nvidia,claude); default: all configured")
     ap.add_argument("--models", help="model overrides for this run only, e.g. gemini=gemini-2.5-pro,groq=openai/gpt-oss-20b")
@@ -78,6 +85,34 @@ def _dispatch(a, ap, providers) -> int:
             return 1
         print(f"backfill-tur ({'DRY RUN' if r['dry_run'] else 'WRITE'}): toplam {r['total']}, zaten doğru {r['ok']}, güncellenecek {r['to_update']}, "
               f"bilinmeyen section {r['unknown_section']}, güncellenen {r['updated']}")
+        return 0
+    if a.fields_doc:
+        from .taxonomy import fields_doc_files
+        print("\n".join(map(str, fields_doc_files(Path(__file__).parent / "docs"))))
+        return 0
+    if a.backfill_taxonomy:  # only adds the new metadata keys; never reaches run_session
+        from .store import apply_taxonomy_plan, backfill_taxonomy
+        if a.plan_in:
+            try:
+                r = apply_taxonomy_plan(a.plan_in, dry_run=not a.save)
+            except Exception as e:  # noqa: BLE001
+                print(f"backfill-taxonomy plan reddedildi/başarısız: {type(e).__name__}: {str(e)[:200]}")
+                return 1
+            print(f"backfill-taxonomy --plan-in ({'DRY RUN' if r['dry_run'] else 'WRITE'}): plandaki doc {r['plan_docs']}, yazılacak doc {r['to_update']}, "
+                  f"yok/atlanan {r['missing']}, değişmeyen {r['unchanged']}, geçersiz değer {r['invalid']}, yazılan {r['updated']}, başarısız {r['failed']}\nkeys: {r['keys']}")
+            return 0
+        try:
+            r = backfill_taxonomy(dry_run=not a.save, limit=a.limit, ids=a.ids.split(",") if a.ids else None, plan_out=a.plan_out, providers=providers)
+        except Exception as e:  # noqa: BLE001
+            print(f"backfill-taxonomy başarısız: {type(e).__name__}: {str(e)[:200]}")
+            return 1
+        print(f"backfill-taxonomy ({'DRY RUN' if r['dry_run'] else 'WRITE'}): toplam {r['total']}, sınıflandırılan {r['classified_now']}, sınıflanamayan {r['unclassified']}, "
+              f"güncellenecek {r['to_update']}, değişmeyen {r['unchanged']}, yazılan {r['updated']}\nfallbacks: {r['fallbacks']}\nplan: {r['plan_file']}")
+        for k, v in r["distribution"].items():
+            print(f"  {k}: {v}")
+        print(f"  difficulty_score by band: {r['difficulty_by_band']}")
+        for x in r["sample"]:
+            print("  " + json.dumps(x, ensure_ascii=False)[:220])
         return 0
     if a.audit:
         if not sid:
@@ -132,14 +167,17 @@ def _dispatch(a, ap, providers) -> int:
         return 0  # full log (incl. SDK/HTTP retries) goes to a file, console shows progress only
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=[logging.FileHandler(OUTPUT_DIR / "session.log", encoding="utf-8")])
     prog = Progress(OUTPUT_DIR / "progress.json", echo=True, heartbeat=30)
+    existing = existing_counts() if a.balance_with_existing else None
     r = run_session(("rw", "math") if a.section == "both" else (a.section,), a.seed, a.limit, dry_run=not a.save, providers=providers,
-                    workers=a.workers, progress=prog)
+                    workers=a.workers, progress=prog, existing_counts=existing)
     for sec, v in r["sections"].items():
         print(f"{sec}: {v['accepted']}/{v['target']} accepted{'' if v['complete'] else ' (INCOMPLETE)'}")
     for f in r["failures"]:
         print(f"failed slot {f['slot']} ({f['skill']}): {f['reason']}")
     for why, n in r.get("rejections", {}).items():
         print(f"rejected x{n}: {why}")
+    if "balance" in r:
+        print(format_balance(r["balance"], r["balance_flags"]))
     print(f"session={r['session_id']} store={r['store']}")
     return 0 if r["ok"] else 1
 
