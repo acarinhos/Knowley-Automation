@@ -55,7 +55,10 @@ def slot_for(plan: list, idx: int, q: SATQuestion, topic: str):
     return dataclasses.replace(
         s, section=q.section, module=q.module, domain=q.domain, skill=q.skill, difficulty=q.difficulty, needs_visual=q.visual is not None,
         blueprint=bp, topic=topic, numbers=tuple(random.Random(f"{idx}-{topic}").sample(range(2, 98), 3)),
-        target_key_letter=q.correct_answer if q.answer_type == "mcq" else "")
+        target_key_letter=q.correct_answer if q.answer_type == "mcq" else "",
+        # the replacement keeps the replaced item's own metadata, so the balance does not move (legacy items: no target)
+        target_passage_topic=q.passage_topic or "", target_math_topic=q.math_topic or "", target_context=q.context or "",
+        target_difficulty_score=q.difficulty_score or 0)
 
 
 def _same_shape(c: SATQuestion, old: SATQuestion) -> str:

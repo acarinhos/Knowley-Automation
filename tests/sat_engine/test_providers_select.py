@@ -39,6 +39,7 @@ def test_cli_passes_restricted_set_and_model_env_is_temporary(keys, monkeypatch,
         return {"sections": {}, "failures": [], "ok": True, "session_id": "s", "store": "x"}
 
     monkeypatch.setattr(cli, "run_session", fake_run)
+    monkeypatch.setattr(cli, "existing_counts", lambda: {})  # never read the real Firestore baseline in tests
     monkeypatch.setattr(cli, "OUTPUT_DIR", tmp_path)
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.delenv("SAT_CLAUDE_MODEL", raising=False)

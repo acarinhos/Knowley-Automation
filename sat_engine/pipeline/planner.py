@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import json
 import random
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config import MODULE_SIZE
+from .. import taxonomy as tx
 from ..schema import TAXONOMY
 
 BLUEPRINTS_PATH = Path(__file__).resolve().parents[1] / "blueprints" / "blueprints.json"
@@ -63,6 +65,10 @@ class Slot:
     topic: str = ""
     numbers: tuple = ()
     target_key_letter: str = ""  # mcq only: letter the generator must give the correct option
+    target_passage_topic: str = ""  # rw: balance targets chosen by the deficit selector (empty = no target)
+    target_math_topic: str = ""
+    target_context: str = ""
+    target_difficulty_score: int = 0
 
 
 def load_blueprints(path: Path = BLUEPRINTS_PATH) -> list[dict]:
@@ -102,7 +108,76 @@ def _pick_blueprint(pool, rng, section, domain, skill, diff, visual):
             return dict(rng.choice(m))
 
 
-def build_plan(seed: int = 0, blueprints: list[dict] | None = None, sections=("rw", "math")) -> list[Slot]:
+CONTEXT_SHARES = {"pure_math": 0.35, "real_life": 0.30, "science": 0.20, "social_science": 0.15}
+PURE_MATH_CAP = 0.50
+
+
+def counts_from_docs(docs, base: dict | None = None) -> dict:
+    """Prior distribution {passage_topic, context, math_topic{skill}, difficulty_score} from question dicts (Firestore docs or session
+    file), added on top of `base` (same shape; not modified)."""
+    base = base or {}
+    out = {"passage_topic": Counter(base.get("passage_topic") or ()), "context": Counter(base.get("context") or ()),
+           "math_topic": {k: Counter(v) for k, v in (base.get("math_topic") or {}).items()},
+           "difficulty_score": Counter(base.get("difficulty_score") or ())}
+    for d in docs:
+        sc = d.get("difficulty_score")
+        if isinstance(sc, int) and not isinstance(sc, bool):
+            out["difficulty_score"][sc] += 1
+        if d.get("section") == "rw" and d.get("passage_topic"):
+            out["passage_topic"][d["passage_topic"]] += 1
+        if d.get("section") == "math":
+            if d.get("context"):
+                out["context"][d["context"]] += 1
+            if d.get("math_topic") and d.get("skill"):
+                out["math_topic"].setdefault(d["skill"], Counter())[d["math_topic"]] += 1
+    return out
+
+
+class _Deficit:
+    """Pick the key with the largest shortfall versus its target share (ties: seeded random); prior counts count as already placed."""
+
+    def __init__(self, rng, prior=None):
+        self.rng, self.n = rng, Counter(prior or {})
+
+    def pick(self, shares: dict):
+        keys = list(shares)
+        self.rng.shuffle(keys)
+        total = sum(self.n[k] for k in keys) + 1
+        k = max(keys, key=lambda k: shares[k] / sum(shares.values()) * total - self.n[k])
+        self.n[k] += 1
+        return k
+
+
+def _assign_targets(slots: list[Slot], seed: int, prior: dict | None, skip, limit) -> None:
+    prior = prior or {}
+    rng = random.Random(f"targets-{seed}")  # own stream: the skill/difficulty/module plan must not change
+    topic = _Deficit(rng, prior.get("passage_topic"))
+    ctx = _Deficit(rng, prior.get("context"))
+    score = _Deficit(rng, prior.get("difficulty_score"))
+    mt = {sk: _Deficit(rng, (prior.get("math_topic") or {}).get(sk)) for sk in tx.MATH_TOPICS}
+    seen: Counter = Counter()
+    for s in slots:
+        seen[s.section] += 1
+        if s.index in skip or (limit is not None and seen[s.section] > limit):
+            continue
+        lo, hi = tx.DIFFICULTY_BANDS[s.difficulty]
+        s.target_difficulty_score = score.pick({v: 1 for v in range(lo, hi + 1)})
+        if s.section == "rw":
+            s.target_passage_topic = topic.pick({t: 1 for t in tx.PASSAGE_TOPICS})
+            continue
+        shares = dict(CONTEXT_SHARES)
+        tot = sum(ctx.n[k] for k in shares) + 1
+        if (ctx.n["pure_math"] + 1) / tot > PURE_MATH_CAP:
+            del shares["pure_math"]
+        s.target_context = ctx.pick(shares)
+        if s.skill in mt:
+            s.target_math_topic = mt[s.skill].pick({t: 1 for t in tx.MATH_TOPICS[s.skill]})
+
+
+def build_plan(seed: int = 0, blueprints: list[dict] | None = None, sections=("rw", "math"), existing_counts: dict | None = None,
+               skip_targets=frozenset(), target_limit: int | None = None) -> list[Slot]:
+    """existing_counts (see counts_from_docs) = what already exists; skip_targets = slot indices that are already filled;
+    target_limit = only the first N slots per section get balance targets (a --limit run)."""
     rng = random.Random(seed)
     pool = load_blueprints() if blueprints is None else blueprints
     slots: list[Slot] = []
@@ -150,4 +225,5 @@ def build_plan(seed: int = 0, blueprints: list[dict] | None = None, sections=("r
             s.target_key_letter = a
     for i, s in enumerate(slots):
         s.index = i
+    _assign_targets(slots, seed, existing_counts, set(skip_targets), target_limit)
     return slots

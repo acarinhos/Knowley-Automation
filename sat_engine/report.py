@@ -24,11 +24,11 @@ def _slim(d: dict) -> dict:
     return d
 
 
-def fetch_docs() -> list[dict]:
+def fetch_docs(fields=FIELDS) -> list[dict]:
     """Stream the collection (projected fields only). Empty/nonexistent collection -> []. Raises on credential/network errors."""
     from .store import get_db  # initialises firebase_admin; this module never writes
     col = get_db().collection(FIRESTORE_COLLECTION)
-    return [_slim(d.to_dict() or {}) for d in col.select(list(FIELDS)).stream(timeout=120)]
+    return [_slim(d.to_dict() or {}) for d in col.select(list(fields)).stream(timeout=120)]
 
 
 def _tz(name):
