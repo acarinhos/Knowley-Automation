@@ -600,6 +600,7 @@ class ReportWindow(tk.Toplevel):
         self.t_time = self._table(nb, "Günlük / Haftalık / Aylık", ("Dönem", "Adet"))
         self.t_cat = self._table(nb, "Bölüm / Alan / Konu", ("Kategori", "Değer", "Adet"))
         self.t_diff = self._table(nb, "Zorluk / Tür", ("Kategori", "Değer", "Adet"))
+        self.t_tax = self._table(nb, "Taksonomi / Denge", ("Alan", "Değer", "Adet"))
         self.t_last = self._table(nb, "Son eklenenler", ("Zaman", "Bölüm", "Alan / Konu", "Zorluk", "Soru"))
         self.refresh()
         self._job = self.after(150, self._poll)
@@ -669,7 +670,7 @@ class ReportWindow(tk.Toplevel):
         msg += "Koleksiyon boş." if not r["total"] else ""
         msg += f"Tarihsiz kayıt: {c['unknown_date']}" if c["unknown_date"] else ""
         self.status.set(msg)
-        for t in (self.t_time, self.t_cat, self.t_diff, self.t_last):
+        for t in (self.t_time, self.t_cat, self.t_diff, self.t_tax, self.t_last):
             t.delete(*t.get_children())
         for lbl, key in (("Bugün", "today"), ("Son 7 gün", "last_7_days"), ("Son 30 gün", "last_30_days"), ("Tüm zamanlar", "all_time"),
                          ("Tarihsiz", "unknown_date")):
@@ -682,6 +683,14 @@ class ReportWindow(tk.Toplevel):
             for k, v in (r.get(key) or {}).items():
                 tgt.insert("", "end", values=(title, k, v))
         self.t_diff.insert("", "end", values=("Tür (eng/math)", "tur eksik", r.get("tur_missing", 0)))
+        for f, e in (r.get("taxonomy") or {}).items():
+            if "counts" not in e:
+                continue
+            self.t_tax.insert("", "end", values=(f, "eksik", f"{e['missing']}/{e['applies']}"))
+            for k, v in e["counts"].items():
+                self.t_tax.insert("", "end", values=(f, k, v))
+        for x in r.get("balance_flags") or []:
+            self.t_tax.insert("", "end", values=("DENGE UYARISI", x, ""))
         for x in r["latest"]:
             self.t_last.insert("", "end", values=(x["created"], x["section"], f"{x['domain']} / {x['skill']}", x["difficulty"], x["stem"]))
 

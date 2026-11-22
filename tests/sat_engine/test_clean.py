@@ -292,6 +292,9 @@ def test_only_store_module_contains_firestore_writes():
     assert len(re.findall(r"\bref\.set\(", (root / "store.py").read_text(encoding="utf-8"))) == 1
     # allow-list: the one guarded backfill write (update of {"tur": ...} only; gated by --save + WRITES_ENV in backfill_tur)
     assert len(re.findall(r'batch\.update\(ref, \{"tur": want\}\)', (root / "store.py").read_text(encoding="utf-8"))) == 1
+    # allow-list: the second guarded backfill write (backfill_taxonomy: update of the NEW metadata keys only, planned from NEW_FIELDS;
+    # gated by --save + WRITES_ENV, never creates/deletes, skips docs whose values already match)
+    assert len(re.findall(r"batch\.update\(refs\[k\], u\)", (root / "store.py").read_text(encoding="utf-8"))) == 1
 
 
 def test_build_doc_matches_written_shape():

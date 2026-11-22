@@ -6,10 +6,13 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
+from math import log
+
+from . import taxonomy as tx
 from .config import FIRESTORE_COLLECTION
 
 FIELDS = ("section", "tur", "module", "difficulty", "domain", "skill", "answer_type", "correct_answer", "stem", "session_id", "status", "active",
-          "created_at", "has_visual", "visual.spec.kind", "meta.provider", "meta.model", "meta.created_at", "meta.verified")
+          "created_at", "has_visual", "visual.spec.kind", "meta.provider", "meta.model", "meta.created_at", "meta.verified", *tx.NEW_FIELDS)
 TZ_NAME = "Europe/Istanbul"
 UNKNOWN = "bilinmiyor"
 
@@ -59,6 +62,86 @@ def _has_visual(d):
     return bool(d["has_visual"]) if "has_visual" in d else bool(d.get("visual"))
 
 
+# balance thresholds (flag when entropy < MIN_ENTROPY or min/max < MIN_RATIO); groups smaller than MIN_SAMPLE are not judged
+MIN_ENTROPY, MIN_RATIO, MIN_SAMPLE = 0.75, 0.2, 8
+TARGETS = {"passage_topic_min_share": 0.20, "stem_form_max_share": 0.30, "math_topic_max_share_in_skill": 0.40, "pure_math_max_share": 0.50}
+_SCOPE = {**dict.fromkeys(tx.RW_ONLY, "rw"), **dict.fromkeys(tx.MATH_ONLY, "math"), "reading_level": "rw", "calculator": "math"}
+_ALLOWED = {"passage_topic": tx.PASSAGE_TOPICS, "passage_genre": tx.PASSAGE_GENRES, "stem_form": tx.STEM_FORMS, "distractor_types": tx.DISTRACTOR_TYPES,
+            "context": tx.CONTEXTS}
+
+
+def balance(counts: dict, allowed) -> dict:
+    """min/max ratio and normalised Shannon entropy H/log(k) over the allowed categories (excluding 'other'); absent categories count 0."""
+    cats = [a for a in allowed if a != "other"]
+    c = [counts.get(a, 0) for a in cats]
+    n = sum(c)
+    if n < MIN_SAMPLE or len(cats) < 2:
+        return {"n": n, "min_max": None, "entropy": None, "flag": None}
+    h = -sum(x / n * log(x / n) for x in c if x) / log(len(cats))
+    mm = min(c) / max(c)
+    return {"n": n, "min_max": round(mm, 3), "entropy": round(h, 3), "flag": h < MIN_ENTROPY or mm < MIN_RATIO}
+
+
+def _vals(d, f):
+    v = d.get(f)
+    v = v if isinstance(v, list) else [v]
+    if f == "reading_level" and isinstance(v[0], (int, float)):
+        v = [f"{int(v[0]) // 2 * 2}-{int(v[0]) // 2 * 2 + 1}"]
+    return [str(x) for x in v if x not in (None, "")]
+
+
+def taxonomy_report(docs: list) -> tuple[dict, list]:
+    """Distribution, 'missing' count and balance of every new field + the target/balance flags (strings)."""
+    out, flags = {}, []
+    for f in tx.NEW_FIELDS:
+        sc = [d for d in docs if f not in _SCOPE or _SCOPE[f] == d.get("section")]
+        c = Counter(x for d in sc for x in _vals(d, f))
+        e = {"applies": len(sc), "missing": sum(1 for d in sc if not _vals(d, f)),
+             "counts": dict(sorted(c.items(), key=lambda kv: (-kv[1], kv[0])))}
+        if f in _ALLOWED:
+            e["balance"] = balance(c, _ALLOWED[f])
+            if e["balance"]["flag"]:
+                flags.append(f"{f}: unbalanced (entropy {e['balance']['entropy']}, min/max {e['balance']['min_max']})")
+        out[f] = e
+    n = sum(out["passage_topic"]["counts"].values())
+    if n >= MIN_SAMPLE:
+        for t in tx.PASSAGE_TOPICS:
+            if out["passage_topic"]["counts"].get(t, 0) / n < TARGETS["passage_topic_min_share"]:
+                flags.append(f"passage_topic {t} below {TARGETS['passage_topic_min_share']:.0%} ({out['passage_topic']['counts'].get(t, 0)}/{n})")
+    n = sum(out["stem_form"]["counts"].values())
+    for k, v in out["stem_form"]["counts"].items():
+        if n >= MIN_SAMPLE and v / n > TARGETS["stem_form_max_share"]:
+            flags.append(f"stem_form {k} above {TARGETS['stem_form_max_share']:.0%} ({v}/{n})")
+    ctx = out["context"]["counts"]
+    n = sum(ctx.values())
+    if n >= MIN_SAMPLE and ctx.get("pure_math", 0) / n > TARGETS["pure_math_max_share"]:
+        flags.append(f"context pure_math above {TARGETS['pure_math_max_share']:.0%} ({ctx['pure_math']}/{n})")
+    bs = {}
+    for sk, topics in tx.MATH_TOPICS.items():
+        c = Counter(x for d in docs if d.get("skill") == sk for x in _vals(d, "math_topic"))
+        n = sum(c.values())
+        if not n:
+            continue
+        bs[sk] = balance(c, topics)
+        if bs[sk]["flag"]:
+            flags.append(f"math_topic [{sk}]: unbalanced (entropy {bs[sk]['entropy']}, min/max {bs[sk]['min_max']})")
+        top = c.most_common(1)[0]
+        if n >= MIN_SAMPLE and top[1] / n > TARGETS["math_topic_max_share_in_skill"]:
+            flags.append(f"math_topic {top[0]} above {TARGETS['math_topic_max_share_in_skill']:.0%} of [{sk}] ({top[1]}/{n})")
+    out["math_topic"]["balance_by_skill"] = bs
+    out["difficulty_by_module"] = {}
+    for m in (1, 2):
+        c = Counter(d.get("difficulty") for d in docs if d.get("module") == m)
+        b = balance(c, tx.DIFFICULTY_BANDS)
+        out["difficulty_by_module"][str(m)] = {"counts": dict(c), "balance": b}
+        if b["flag"]:
+            flags.append(f"module {m} difficulty bands unbalanced (entropy {b['entropy']}, min/max {b['min_max']})")
+    bad = sum(1 for d in docs if isinstance(d.get("difficulty_score"), int) and tx.band_for(d["difficulty_score"]) != d.get("difficulty"))
+    if bad:
+        flags.append(f"difficulty_score outside the difficulty band: {bad} docs")
+    return out, flags
+
+
 def build_report(docs: Iterable[dict], now: Optional[datetime] = None, tz: str = TZ_NAME, latest: int = 20) -> dict:
     docs = list(docs)
     zone, note = _tz(tz)
@@ -98,6 +181,7 @@ def build_report(docs: Iterable[dict], now: Optional[datetime] = None, tz: str =
         c = _count(docs, fn)
         if c:
             r[f"by_{key}"] = c
+    r["taxonomy"], r["balance_flags"] = taxonomy_report(docs)
     r["latest"] = [{"created": t.astimezone(zone).strftime("%Y-%m-%d %H:%M"), "section": d.get("section"), "domain": d.get("domain"),
                     "skill": d.get("skill"), "difficulty": d.get("difficulty"),
                     "stem": " ".join(str(d.get("stem") or "").split())[:90]}
@@ -119,6 +203,15 @@ def format_text(r: dict) -> str:
         if r.get(key):
             out += ["", f"[{title}]"] + [f"  {k}: {v}" for k, v in r[key].items()]
     out += ["", f"tur eksik: {r['tur_missing']}"]
+    out += ["", "[Taksonomi alanları] (eksik = alanı olması gereken ama boş olan kayıt)"]
+    for f, e in r["taxonomy"].items():
+        if "counts" not in e:
+            continue
+        b = e.get("balance") or {}
+        out.append(f"  {f}: eksik {e['missing']}/{e['applies']}" + (f" | entropi {b['entropy']} min/max {b['min_max']}" if b.get("entropy") is not None else ""))
+        out += [f"      {k}: {v}" for k, v in list(e["counts"].items())[:25]]
+    out += ["", "[Modül başına zorluk]"] + [f"  modül {m}: {v['counts']}" for m, v in r["taxonomy"]["difficulty_by_module"].items()]
+    out += ["", "[DENGE UYARILARI]"] + ([f"  ! {x}" for x in r["balance_flags"]] or ["  yok"])
     out += ["", "[Son 30 gün]", "  " + (" ".join(f"{k[5:]}:{v}" for k, v in r["per_day_30"].items() if v) or "-"), "", "[Son eklenenler]"]
     out += [f"  {x['created']} {x['section']} {x['difficulty']} {x['skill']} | {x['stem']}" for x in r["latest"]] or ["  -"]
     return "\n".join(out)

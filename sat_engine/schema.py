@@ -7,6 +7,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
+from . import taxonomy as tx
+
 TAXONOMY: dict[str, dict[str, list[str]]] = {
     "rw": {
         "Craft and Structure": ["Cross-Text Connections", "Text Structure and Purpose", "Words in Context"],
@@ -85,6 +87,21 @@ class SATQuestion(BaseModel):
     explanation: str
     visual: Optional[dict] = None  # validated later by the visuals package
     meta: QuestionMeta = Field(default_factory=QuestionMeta)
+    # optional metadata (see taxonomy.py); derived ones auto-fill, classifier ones may stay None
+    passage_topic: Optional[Literal[tx.PASSAGE_TOPICS]] = None
+    passage_genre: Optional[Literal[tx.PASSAGE_GENRES]] = None
+    reading_level: Optional[float] = Field(default=None, ge=0)
+    stem_form: Optional[Literal[tx.STEM_FORMS]] = None
+    distractor_types: Optional[list[Literal[tx.DISTRACTOR_TYPES]]] = None
+    math_topic: Optional[str] = None
+    context: Optional[Literal[tx.CONTEXTS]] = None
+    visual_kind: Optional[Literal[tx.VISUAL_KINDS]] = None
+    solve_steps: Optional[int] = Field(default=None, ge=tx.SOLVE_STEPS_RANGE[0], le=tx.SOLVE_STEPS_RANGE[1])
+    calculator: Optional[bool] = None
+    est_time_s: Optional[int] = Field(default=None, ge=tx.EST_TIME_RANGE[0], le=tx.EST_TIME_RANGE[1])
+    difficulty_score: Optional[int] = Field(default=None, ge=1, le=10)
+    tags: Optional[list[str]] = Field(default=None, max_length=tx.MAX_TAGS)
+    taxonomy_version: Optional[int] = Field(default=None, ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -105,16 +122,33 @@ class SATQuestion(BaseModel):
             d["options"] = {k: normalize_text(v, math) for k, v in d["options"].items()}
         if d.get("answer_type") == "grid_in":
             d["options"] = None
+        if d.get("section") in TUR:
+            der = tx.derive(d)
+            d["visual_kind"], d["reading_level"] = der["visual_kind"], der["reading_level"]  # always recomputed (text may have been cleaned)
+            for k in ("est_time_s", "taxonomy_version", "calculator"):
+                if d.get(k) is None:
+                    d[k] = der[k]
         return d
 
     @model_validator(mode="after")
     def _check(self):
         if self.tur != TUR[self.section]:
             raise ValueError(f"tur {self.tur!r} inconsistent with section {self.section!r}")
+        bad = [k for k in (tx.MATH_ONLY if self.section == "rw" else tx.RW_ONLY) if getattr(self, k) is not None]
+        if bad:
+            raise ValueError(f"field(s) {bad} are not valid for section {self.section!r}")
+        if self.difficulty_score is not None and tx.band_for(self.difficulty_score) != self.difficulty:
+            raise ValueError(f"difficulty_score {self.difficulty_score} outside the {self.difficulty!r} band {tx.DIFFICULTY_BANDS[self.difficulty]}")
+        if self.tags is not None and not all(re.fullmatch(r"[a-z0-9_]{1,40}", t) for t in self.tags):
+            raise ValueError("tags must be short lowercase snake_case slugs")
         if self.domain not in TAXONOMY[self.section]:
             raise ValueError(f"unknown domain {self.domain!r} for section {self.section}")
         if self.skill not in TAXONOMY[self.section][self.domain]:
             raise ValueError(f"unknown skill {self.skill!r} for domain {self.domain}")
+        if self.math_topic is not None and self.math_topic not in tx.MATH_TOPICS.get(self.skill, ()):
+            raise ValueError(f"math_topic {self.math_topic!r} not valid for skill {self.skill!r}")
+        if self.distractor_types is not None and self.answer_type != "mcq":
+            raise ValueError("distractor_types only for mcq")
         if self.answer_type == "mcq":
             o = self.options or {}
             if sorted(o) != ["A", "B", "C", "D"]:

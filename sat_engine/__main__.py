@@ -31,6 +31,10 @@ def main(argv=None) -> int:
     ap.add_argument("--save-plan", action="store_true", help="print what --save would write to Firestore for --session (read-only, writes nothing)")
     ap.add_argument("--report", action="store_true", help="read-only Firestore report of the SAT collection (counts, breakdowns); add --json for JSON")
     ap.add_argument("--backfill-tur", action="store_true", help="set missing/wrong `tur` on existing Firestore docs (dry run unless --save + env flag)")
+    ap.add_argument("--backfill-taxonomy", action="store_true", help="add the new metadata keys to existing Firestore docs (dry run unless --save + env flag; honours --limit/--ids/--plan-out)")
+    ap.add_argument("--ids", help="with --backfill-taxonomy: comma list of document ids")
+    ap.add_argument("--plan-out", help="with --backfill-taxonomy: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
+    ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
     ap.add_argument("--json", action="store_true", help="with --report: print JSON")
     ap.add_argument("--providers", help="comma list, order = preference (gemini,groq,cohere,nvidia,claude); default: all configured")
     ap.add_argument("--models", help="model overrides for this run only, e.g. gemini=gemini-2.5-pro,groq=openai/gpt-oss-20b")
@@ -78,6 +82,24 @@ def _dispatch(a, ap, providers) -> int:
             return 1
         print(f"backfill-tur ({'DRY RUN' if r['dry_run'] else 'WRITE'}): toplam {r['total']}, zaten doğru {r['ok']}, güncellenecek {r['to_update']}, "
               f"bilinmeyen section {r['unknown_section']}, güncellenen {r['updated']}")
+        return 0
+    if a.fields_doc:
+        from .taxonomy import fields_doc_files
+        print("\n".join(map(str, fields_doc_files(Path(__file__).parent / "docs"))))
+        return 0
+    if a.backfill_taxonomy:  # only adds the new metadata keys; never reaches run_session
+        from .store import backfill_taxonomy
+        try:
+            r = backfill_taxonomy(dry_run=not a.save, limit=a.limit, ids=a.ids.split(",") if a.ids else None, plan_out=a.plan_out, providers=providers)
+        except Exception as e:  # noqa: BLE001
+            print(f"backfill-taxonomy başarısız: {type(e).__name__}: {str(e)[:200]}")
+            return 1
+        print(f"backfill-taxonomy ({'DRY RUN' if r['dry_run'] else 'WRITE'}): toplam {r['total']}, sınıflandırılan {r['classified_now']}, sınıflanamayan {r['unclassified']}, "
+              f"güncellenecek {r['to_update']}, değişmeyen {r['unchanged']}, yazılan {r['updated']}\nfallbacks: {r['fallbacks']}\nplan: {r['plan_file']}")
+        for k, v in r["distribution"].items():
+            print(f"  {k}: {v}")
+        for x in r["sample"]:
+            print("  " + json.dumps(x, ensure_ascii=False)[:220])
         return 0
     if a.audit:
         if not sid:

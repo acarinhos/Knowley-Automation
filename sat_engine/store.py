@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .config import ENV_DIR, FIRESTORE_COLLECTION, get_env, is_truthy
+from . import taxonomy as tx
 from .schema import TUR, SATQuestion
+from .taxonomy import NEW_FIELDS
 
 WRITES_ENV = "KNOWLEY_GENERATION_WRITES_ENABLED"
 
@@ -92,4 +94,61 @@ def backfill_tur(dry_run: bool = True, db=None) -> dict:
             batch.update(ref, {"tur": want})
         batch.commit()
         c["updated"] += len(todo[i:i + 400])
+    return c
+
+
+TAXONOMY_PLAN = Path(__file__).parent / "output" / "taxonomy_backfill_plan.json"
+_BF_FIELDS = ["section", "tur", "module", "difficulty", "domain", "skill", "passage", "stem", "options", "answer_type", "correct_answer", "visual.spec.kind", *NEW_FIELDS]
+
+
+def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None, ids: Optional[list] = None, plan_out=None,
+                      providers=None, classify=None, progress=print) -> dict:
+    """Add ONLY the new metadata keys to existing docs. Read-only select; derived fields by code, the rest via the LLM classifier.
+    Updates (never creates/deletes, never touches other fields, skips docs whose values already match) need dry_run=False AND the env flag."""
+    import json
+    from collections import Counter
+
+    from . import classify as _cls
+
+    _check_collection(FIRESTORE_COLLECTION)
+    db = db or get_db()
+    docs = []
+    for d in db.collection(FIRESTORE_COLLECTION).select(_BF_FIELDS).stream():
+        v = d.to_dict() or {}
+        if v.get("section") in TUR and (not ids or d.id in ids):
+            docs.append((d, v))
+    docs = sorted(docs, key=lambda x: x[0].id)[:limit]
+    stats = Counter()
+    todo = [(d, v) for d, v in docs if v.get("difficulty_score") is None or v.get("tags") is None]  # not yet classified
+    cls = (classify or _cls.classify_questions)(
+        [{**v, "id": d.id} for d, v in todo], providers=providers, stats=stats)
+    plan, final = {}, {}
+    for d, v in docs:
+        want = {**tx.derive(v), **cls.get(d.id, {})}
+        want["visual_kind"] = tx.visual_kind_of(v.get("visual"))
+        upd = {k: x for k, x in want.items() if k in NEW_FIELDS and x is not None and v.get(k) != x}
+        if upd:
+            plan[d.id] = upd
+        final[d.id] = {**v, **upd}
+    out = Path(plan_out) if plan_out else TAXONOMY_PLAN
+    out.parent.mkdir(parents=True, exist_ok=True)
+    dist = {k: dict(Counter(str(x) for r in final.values() for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)]) if x is not None))
+            for k in NEW_FIELDS if k not in ("reading_level", "tags")}
+    c = {"total": len(docs), "classified_now": len(cls), "unclassified": stats["unclassified"], "to_update": len(plan), "unchanged": len(docs) - len(plan),
+         "updated": 0, "dry_run": True, "fallbacks": dict(stats), "distribution": dist, "plan_file": str(out),
+         "sample": [{"id": i[:8], "section": final[i]["section"], "skill": final[i].get("skill"), **u} for i, u in list(plan.items())[:10]]}
+    out.write_text(json.dumps({"summary": {k: c[k] for k in ("total", "to_update", "fallbacks", "distribution")}, "updates": plan}, ensure_ascii=False, indent=1),
+                   encoding="utf-8")
+    if dry_run or not is_truthy(get_env(WRITES_ENV)):
+        return c
+    c["dry_run"] = False
+    refs = {d.id: d.reference for d, _ in docs}
+    items = list(plan.items())
+    for i in range(0, len(items), 400):
+        batch = db.batch()
+        for k, u in items[i:i + 400]:
+            batch.update(refs[k], u)  # taxonomy backfill: new keys only
+        batch.commit()
+        c["updated"] += len(items[i:i + 400])
+        progress(f"taxonomy backfill: {c['updated']}/{len(items)} written")
     return c
