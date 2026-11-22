@@ -12,6 +12,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import math
 import random
 import re
@@ -573,8 +574,13 @@ def normalize_question(raw: Mapping[str, Any], repository: Any = None) -> Dict[s
 
 def enrich_question_translations(question: Dict[str, Any], llm_manager: Any = None) -> Dict[str, Any]:
     """Complete translations with Azure first and the existing LLM path as fallback."""
+    from core.english_only import english_only_enabled
     from core.translation_service import translate_localized_content
 
+    if english_only_enabled():  # mode guarantee: no translation call of any kind
+        logging.warning("TRANSLATION_ENGLISH_ONLY açık: içe aktarma çevirisi atlandı, belge yalnızca kaynak dille kalıyor.")
+        question["import_audit"]["translation_status"] = "skipped_english_only"
+        return question
     source_language = question["supported_languages"][0]
     source = question["translations"][source_language]
     requested_languages = list(SUPPORTED_LANGUAGE_CODES)

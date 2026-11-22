@@ -97,7 +97,8 @@ def save_question_to_firestore(db, question_obj, collection_name: Optional[str] 
 
         from core.english_only import tag_document
 
-        tag_document(q_dict)  # no-op unless TRANSLATION_ENGLISH_ONLY
+        if check_legacy:  # production path only; explicit collection_name (imports) is never tagged
+            tag_document(q_dict)  # no-op unless TRANSLATION_ENGLISH_ONLY
         hash_seed = (
             q_dict.get("question")
             or q_dict.get("translations", {}).get("en", {}).get("question")

@@ -108,6 +108,44 @@ class SaveTests(unittest.TestCase):
         self.assertEqual({c.args[0] for c in db.collection.call_args_list}, {"quarantine_questions"})
 
 
+class DbManagerAndImporterTests(unittest.TestCase):
+    def save(self, **kwargs):
+        from database.db_manager import save_question_to_firestore
+        db = db_mock()
+        with patch.dict(os.environ, ON):
+            save_question_to_firestore(db, doc(supported_languages=["en"]), **kwargs)
+        return db
+
+    def test_default_path_is_tagged(self):
+        self.assertEqual(written(self.save())[TAG_FIELD], TAG_PENDING)
+
+    def test_explicit_collection_path_is_not_tagged(self):
+        self.assertNotIn(TAG_FIELD, written(self.save(collection_name="dbquestions")))
+
+    def test_quarantined_doc_carries_tag(self):
+        db = db_mock()
+        with patch.dict(os.environ, ON):
+            save_worker_question(db, bad_doc())
+        self.assertEqual(written(db)[TAG_FIELD], TAG_PENDING)
+
+    def test_importer_skips_translation_when_on_and_translates_when_off(self):
+        from core import external_importer as imp
+        def q():
+            return {"supported_languages": ["en"], "translations": {"en": {"question": "q"}}, "import_audit": {}}
+        fake = Mock(return_value=({"en": {"question": "q"}, "tr": {"question": "t"}}, "P"))
+        with patch("core.translation_service.translate_localized_content", fake):
+            with patch.dict(os.environ, ON):
+                out = imp.enrich_question_translations(q())
+            fake.assert_not_called()
+            self.assertEqual(out["supported_languages"], ["en"])
+            self.assertEqual(out["import_audit"]["translation_status"], "skipped_english_only")
+            with patch.dict(os.environ, {"TRANSLATION_ENGLISH_ONLY": "0"}):
+                out = imp.enrich_question_translations(q())
+            fake.assert_called_once()
+            self.assertEqual(out["supported_languages"], ["en", "tr"])
+            self.assertEqual(out["import_audit"]["translation_status"], "complete")
+
+
 class ProviderOrderTests(unittest.TestCase):
     def manager(self, env):
         with patch.dict(os.environ, {"NVIDIA_API_KEY": "x", "COHERE_API_KEY": "y", **env}):
