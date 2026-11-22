@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 import cohere
 from core import keep_awake
+from core.english_only import english_only_enabled
 from core.stage_timing import stage
 import requests
 from dotenv import load_dotenv
@@ -864,6 +865,8 @@ class MultiLLMManager:
             if raw_provider_allowlist is not None
             else {"gemini", "groq", "cohere", "nvidia"}
         )
+        if raw_provider_allowlist is None and english_only_enabled():
+            allowed_providers.add("claude")  # last-resort fallback (see _last_resort); still needs a ready CLI
         self.primary_provider = os.getenv("LLM_PRIMARY_PROVIDER", "").strip().casefold()
         self._primary_excluded = False
         if self.primary_provider == "claude":
@@ -1413,19 +1416,28 @@ class MultiLLMManager:
         mean_latency = sum(row[1] for row in samples) / len(samples) if not ok_latencies else sum(ok_latencies) / len(ok_latencies)
         return (round(failures / len(samples) * 10), int(mean_latency // 2))
 
+    @staticmethod
+    def _last_resort() -> set:
+        """Providers tried only after every ready API provider: LLM_LAST_RESORT_PROVIDERS, else claude in English-only mode."""
+        raw = os.getenv("LLM_LAST_RESORT_PROVIDERS")
+        if raw is None:
+            return {"claude"} if english_only_enabled() else set()
+        return {p.strip().casefold() for p in raw.split(",") if p.strip()}
+
     def _health_ordered_providers(self) -> List[str]:
         """Usable providers by health, then cooling/disabled ones last; ties rotate in selection order."""
         now = time.time()
         with self._lock:
             monotonic_now = time.monotonic()
             # Equally healthy providers still rotate so free-tier quota is spread.
+            last_resort = self._last_resort()
             cursor = self._provider_cursor % max(1, len(self.providers))
             self._provider_cursor = cursor + 1
             def rank(item: tuple) -> tuple:
                 index, provider = item
                 disabled = provider in self._provider_disabled_reason
                 cooling = float(self._provider_cooldown_until.get(provider, 0.0)) > now
-                return (disabled, cooling, provider != self.primary_provider, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
+                return (disabled, cooling, provider in last_resort, provider != self.primary_provider, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
             return [provider for _i, provider in sorted(enumerate(self.providers), key=rank)]
 
     def generate_trivia(

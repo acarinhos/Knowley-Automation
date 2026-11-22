@@ -36,6 +36,7 @@ from core.question_types import (
     collection_for,
     normalize_question_types,
 )
+from core.english_only import tag_document
 from core.question_gate import QuarantineResult, check_in_memory, gate_or_quarantine
 from core.question_ledger import DedupGate, DuplicateQuestionError, dedup_enabled, get_ledger
 from core.topic_diversity import TopicDiversityTracker, avoid_line, topic_terms
@@ -294,6 +295,7 @@ def save_worker_question(db: Any, question_obj: Union[GeneratedQuestion, Dict[st
                 else q_dict.get("difficulty_local")
             )
 
+        tag_document(q_dict)  # no-op unless TRANSLATION_ENGLISH_ONLY
         hash_seed = _hash_seed(q_dict.get("translations", {})) or str(time.time())
         q_hash = generate_question_hash(hash_seed)
         target_collection = collection_for(q_dict.get("question_type"))

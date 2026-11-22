@@ -29,6 +29,7 @@ except Exception:
     SERVER_TIMESTAMP = None
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
 from core.stage_timing import stage
+from core.english_only import english_only_enabled
 from core.question_gate import quarantine_enabled, validate_question
 from core.question_ledger import DuplicateQuestionError
 from core.translation_service import (
@@ -1103,6 +1104,9 @@ def generate_question_with_fallback(
         requested_languages = repository.question_languages(final_country) if final_country else ["en"]
     elif not requested_languages:
         requested_languages = list(SUPPORTED_LANGUAGE_CODES)
+    english_only = english_only_enabled()  # temporary mode: English source only, no translation (core/english_only.py)
+    if english_only:
+        requested_languages = ["en"]
     source_language = "en" if "en" in requested_languages else requested_languages[0]
 
     # 3. Zorluk dengelemesi. Worker ayrılmış bir hedefi verdiyse aynı hedef,
@@ -1192,7 +1196,8 @@ def generate_question_with_fallback(
                 _pad_binary_options(source_content)  # translation pipeline is A-D; padding is stripped again below
             # The source passed validation: retry only translation (bounded) so a
             # translation hiccup does not re-spend source-generation LLM calls.
-            translation_attempts = _translation_stage_attempts()
+            translated_content, translation_provider = {source_language: source_content}, None
+            translation_attempts = 0 if english_only else _translation_stage_attempts()  # 0: loop below never runs
             azure_cache: Dict[str, Any] = {}  # reused so retries never re-run Azure
             for translation_attempt in range(1, translation_attempts + 1):
                 try:
