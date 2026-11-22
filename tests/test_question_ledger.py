@@ -158,6 +158,7 @@ class LedgerTests(unittest.TestCase):
         vocab = [f"w{i}" for i in range(3000)]
         common = ["what", "is", "the", "of", "which", "who", "in", "a"]
         led = QuestionLedger(path=None, threshold=0.8)
+        led.max_same_answer = 0  # random answers repeat ~7x here; the answer cap is not what this measures
         for i in range(20000):
             words = rnd.choices(common, k=4) + rnd.choices(vocab, k=7)
             led.add_doc("questions", f"d{i}", doc(" ".join(words), "A", rnd.choice(vocab)))

@@ -420,6 +420,10 @@ def _run_generation(
     options.validate()
     repository = repository or get_sheet_algorithm_repository()
     manager = llm_manager or MultiLLMManager()
+    try:
+        manager.log_provider_state()
+    except Exception as exc:  # logging only; test fakes without the method are fine
+        logging.debug("Sağlayıcı ön-durumu yazılamadı: %s", exc)
     stop_event = stop_event or threading.Event()
     if options.write_to_firestore and db is None:
         db = init_firebase()
@@ -680,6 +684,8 @@ def _run_generation(
                 similar_id=err.similar_id, score=round(err.score, 3),
                 message=f"duplicate_rejected (benzer: {err.similar_id}, skor {err.score:.2f})",
             ),
+            scope=(primary_cat, target_sub),
+            topic_tracker=topic_tracker,
         ) if ledger is not None else None
         try:
             attempt = 0

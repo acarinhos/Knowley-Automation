@@ -30,6 +30,8 @@ except Exception:
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
 from core.stage_timing import stage
 from core.english_only import english_only_enabled
+from core.answer_verifier import verify_answer, verify_enabled
+from core.text_quality import clean_topic_entity
 from core.question_gate import quarantine_enabled, validate_question
 from core.question_ledger import DuplicateQuestionError
 from core.translation_service import (
@@ -828,7 +830,8 @@ ZORUNLU KENDİ KENDİNİ DOĞRULAMA (SELF-VERIFICATION KURALI):
 
 [KARAKTER YETENEKLERİ İÇİN SORU YARDIMCI ALANLARI]:
 - `weakest_distractor_index` ve `strongest_distractor_index` 0 tabanlı seçenek indeksidir: A=0, B=1, C=2, D=3. İkisi de doğru cevaptan farklı yanlış seçenekleri göstermelidir ve `weakest_distractor_index` ile `strongest_distractor_index` birbirinden FARKLI olmalıdır (üçü de farklı indeks).
-- `hint` cevabı doğrudan söylemeyen kısa, yararlı bir ipucu; `keyword` soru kökündeki gerçek kilit ifade; `distractor_trap_note` en güçlü yanlış seçeneğin neden yanlış olduğunu açıklar. Bunları HER hedef dilin çevirisinde doğal biçimde yaz.
+- `hint` cevabı doğrudan söylemeyen kısa, yararlı bir ipucu; `keyword` soru kökündeki gerçek kilit ifade; `distractor_trap_note` en güçlü yanlış seçeneğin neden yanlış olduğunu açıklar. Bunları HER hedef dilin çevirisinde doğal biçimde yaz. Kök düzeydeki `hint`, `keyword`, `distractor_trap_note` ve `explanation` kaynak dilde ({language_instruction}) yazılmalı; hedef dil Türkçe değilse ASLA Türkçe yazma.
+- `topic_entity`: sorunun ana konusu olan TEK özel ad/kavram (İngilizce, en fazla 4 kelime). Açıklama, virgül, "global" veya kelime sayısı yazma; cevap farklı olsa bile konu neyse o.
 - `binary_fallback` her hedef dilde doğru/yanlış biçimine çevrilebilen tek bir önerme ve bu önermenin doğruluğunu gösteren `is_true` içerir.
 - `logical_order`, yalnızca seçeneklerin gerçekten sıralanabileceği sorularda A-D'nin 0 tabanlı indekslerinden oluşan tam bir permütasyondur; uygun değilse null.
 - `option_difficulty_order`, seçeneklerin hedef kitle için en kolay tanınandan en zor tanınana doğru A-D indeks permütasyonudur; güvenilir biçimde sıralanamıyorsa null bırak.
@@ -897,10 +900,10 @@ Zorunlu JSON Şeması:
     "global": {schema_profile_global}
   }},
 {correct_schema}
-  "hint": "Cevabı açıklamayan kısa ipucu",
-  "distractor_trap_note": "En güçlü yanlış seçeneğin neden yanlış olduğu",
-  "keyword": "Soru kökündeki anahtar ifade",
-  "topic_entity": "Sorunun ana konusu olan tek varlık/kavram, İngilizce, 1-4 kelime (ör. Saturn, Photosynthesis, Treaty of Versailles); cevap farklı olsa bile konu neyse o",
+  "hint": "...",
+  "distractor_trap_note": "...",
+  "keyword": "...",
+  "topic_entity": "...",
 {order_schema}
 {binary_schema}
   "base_points": 100,
@@ -1181,6 +1184,7 @@ def generate_question_with_fallback(
             # Anti-Bürokrasi ve Trivia uyumluluk doğrulaması (Python Guard)
             validate_trivia_compliance(candidate_q)
             validate_skill_support_fields(candidate_q, source_language)
+            candidate_q.topic_entity = clean_topic_entity(candidate_q.topic_entity)  # schema echo / Turkish / too long -> dropped
             if quarantine_enabled():  # cheap source-language severe checks: a defect costs no translation tokens / image upload
                 pre_ok, pre_issues = validate_question(
                     {**candidate_q.model_dump(by_alias=True),
@@ -1192,6 +1196,9 @@ def generate_question_with_fallback(
             if dedup_gate is not None:
                 dedup_gate.check(candidate_q, source_language)  # before translation: a duplicate costs no translation tokens
             source_content = candidate_q.translations[source_language].model_dump()
+            if question_type != TRUE_FALSE and verify_enabled():  # optional LLM fact check, before any translation spend
+                with stage("verify"):
+                    verify_answer(active_llm_manager, source_content, candidate_q.correct_answer)
             if question_type == TRUE_FALSE:
                 _pad_binary_options(source_content)  # translation pipeline is A-D; padding is stripped again below
             # The source passed validation: retry only translation (bounded) so a

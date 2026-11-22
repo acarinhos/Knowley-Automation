@@ -14,6 +14,7 @@ import threading
 from functools import lru_cache
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple
 
+from core.text_quality import answer_key_check_enabled, answer_key_mismatch, lang_leak_check_enabled, language_leaks
 from core.question_types import BLANK_MARKER, FILL_BLANK, MULTIPLE_CHOICE, QUESTION_TYPES, TRUE_FALSE
 
 QUARANTINE_COLLECTION = "quarantine_questions"
@@ -183,6 +184,10 @@ def validate_question(
                 bad("empty_option", f"{lang}.{k}")
         if not str(content.get("question") or "").strip():
             bad("empty_question", lang)
+        if lang == "en" and lang_leak_check_enabled() and (leaks := language_leaks(content)):
+            bad("language_leak", f"en content looks Turkish: {leaks}")
+        if lang == source and qtype != TRUE_FALSE and answer_key_check_enabled() and (mismatch := answer_key_mismatch(content, str(answer))):
+            bad("answer_key_mismatch", f"{lang}: {mismatch}")
         for fld in _TEXT_FIELDS:
             if _PLACEHOLDER.search(str(content.get(fld) or "")):
                 bad("placeholder_residue", f"{lang}.{fld}")
