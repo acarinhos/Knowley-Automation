@@ -43,6 +43,16 @@ def get_db():
     return firestore.client()
 
 
+def read_stream(query, timeout: float = 120):
+    """query.stream() with a deadline; a slow/dead network raises a clear TimeoutError instead of hanging."""
+    try:
+        return list(query.stream(timeout=timeout))
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ in ("DeadlineExceeded", "RetryError") or isinstance(e, TimeoutError):
+            raise TimeoutError(f"Firestore read timed out after {timeout:g}s ({type(e).__name__}); check the network") from e
+        raise
+
+
 def save_questions(questions: Iterable[SATQuestion], dry_run: bool = True, session_id: Optional[str] = None,
                    collection: str = FIRESTORE_COLLECTION, db=None) -> dict:
     """Write questions (idempotent by content hash). Real writes need dry_run=False AND the env flag."""
@@ -74,7 +84,7 @@ def backfill_tur(dry_run: bool = True, db=None) -> dict:
     col = db.collection(FIRESTORE_COLLECTION)
     c = {"total": 0, "ok": 0, "to_update": 0, "unknown_section": 0, "updated": 0, "dry_run": True}
     todo = []
-    for d in col.select(["section", "tur"]).stream():
+    for d in read_stream(col.select(["section", "tur"])):
         v = d.to_dict() or {}
         c["total"] += 1
         want = TUR.get(v.get("section"))
@@ -113,31 +123,43 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
     _check_collection(FIRESTORE_COLLECTION)
     db = db or get_db()
     docs = []
-    for d in db.collection(FIRESTORE_COLLECTION).select(_BF_FIELDS).stream():
+    for d in read_stream(db.collection(FIRESTORE_COLLECTION).select(_BF_FIELDS)):
         v = d.to_dict() or {}
         if v.get("section") in TUR and (not ids or d.id in ids):
             docs.append((d, v))
     docs = sorted(docs, key=lambda x: x[0].id)[:limit]
     stats = Counter()
-    todo = [(d, v) for d, v in docs if v.get("difficulty_score") is None or v.get("tags") is None]  # not yet classified
-    cls = (classify or _cls.classify_questions)(
-        [{**v, "id": d.id} for d, v in todo], providers=providers, stats=stats)
+    todo = [(d, v) for d, v in docs if _cls.needed(v)]  # fully labelled docs never reach the LLM
+    try:
+        cls = (classify or _cls.classify_questions)([{**v, "id": d.id} for d, v in todo], providers=providers, stats=stats) if todo else {}
+    except Exception as e:  # noqa: BLE001  (classifier crashed: plan only the derived keys; those docs are retried on the next run)
+        progress(f"classifier failed ({type(e).__name__}: {str(e)[:120]}); continuing without LLM labels")
+        stats["classifier_crashed"] += 1
+        cls = {}
     plan, final = {}, {}
     for d, v in docs:
-        want = {**tx.derive(v), **cls.get(d.id, {})}
+        forms = tx.SKILL_STEM_FORMS.get(v.get("skill"), ())
+        code = {"stem_form": forms[0]} if v.get("section") == "rw" and len(forms) == 1 else {}  # single-form skills: set in code, never asked
+        want = {**tx.derive(v), **cls.get(d.id, {}), **code}
         want["visual_kind"] = tx.visual_kind_of(v.get("visual"))
-        upd = {k: x for k, x in want.items() if k in NEW_FIELDS and x is not None and v.get(k) != x}
+        upd = {k: x for k, x in want.items() if k in NEW_FIELDS and x is not None and (k not in v or v[k] is None)}  # never overwrite a value
         if upd:
             plan[d.id] = upd
         final[d.id] = {**v, **upd}
+    rows = {i: {**final[i], "id": i} for i, u in plan.items() if "difficulty_score" in u and final[i].get("difficulty") in tx.DIFFICULTY_BANDS}
+    for i, sc in _cls.respread(rows).items():
+        plan[i]["difficulty_score"] = final[i]["difficulty_score"] = sc
+        stats["difficulty_score:respread"] += 1
     out = Path(plan_out) if plan_out else TAXONOMY_PLAN
     out.parent.mkdir(parents=True, exist_ok=True)
     dist = {k: dict(Counter(str(x) for r in final.values() for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)]) if x is not None))
             for k in NEW_FIELDS if k not in ("reading_level", "tags")}
     c = {"total": len(docs), "classified_now": len(cls), "unclassified": stats["unclassified"], "to_update": len(plan), "unchanged": len(docs) - len(plan),
-         "updated": 0, "dry_run": True, "fallbacks": dict(stats), "distribution": dist, "plan_file": str(out),
+         "updated": 0, "failed": 0, "failed_ids": [], "dry_run": True, "fallbacks": dict(stats), "distribution": dist, "plan_file": str(out),
+         "difficulty_by_band": {b: dict(sorted(Counter(r["difficulty_score"] for r in final.values() if r.get("difficulty") == b and r.get("difficulty_score") is not None).items()))
+                                for b in tx.DIFFICULTY_BANDS},
          "sample": [{"id": i[:8], "section": final[i]["section"], "skill": final[i].get("skill"), **u} for i, u in list(plan.items())[:10]]}
-    out.write_text(json.dumps({"summary": {k: c[k] for k in ("total", "to_update", "fallbacks", "distribution")}, "updates": plan}, ensure_ascii=False, indent=1),
+    out.write_text(json.dumps({"summary": {k: c[k] for k in ("total", "to_update", "fallbacks", "distribution", "difficulty_by_band")}, "updates": plan}, ensure_ascii=False, indent=1),
                    encoding="utf-8")
     if dry_run or not is_truthy(get_env(WRITES_ENV)):
         return c
@@ -145,10 +167,21 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
     refs = {d.id: d.reference for d, _ in docs}
     items = list(plan.items())
     for i in range(0, len(items), 400):
-        batch = db.batch()
-        for k, u in items[i:i + 400]:
-            batch.update(refs[k], u)  # taxonomy backfill: new keys only
-        batch.commit()
-        c["updated"] += len(items[i:i + 400])
-        progress(f"taxonomy backfill: {c['updated']}/{len(items)} written")
+        chunk = items[i:i + 400]
+        try:
+            batch = db.batch()
+            for k, u in chunk:
+                batch.update(refs[k], u)  # taxonomy backfill: new keys only; update() never creates a doc
+            batch.commit()
+            c["updated"] += len(chunk)
+        except Exception as e:  # noqa: BLE001  (a batch is atomic: nothing of it was written -> retry doc by doc so one bad doc costs one doc)
+            progress(f"taxonomy backfill: batch failed ({type(e).__name__}); retrying its {len(chunk)} docs one by one")
+            for k, u in chunk:
+                try:
+                    refs[k].update(u)
+                    c["updated"] += 1
+                except Exception:  # noqa: BLE001  (e.g. NotFound: deleted meanwhile)
+                    c["failed"] += 1
+                    c["failed_ids"].append(k)
+        progress(f"taxonomy backfill: {c['updated']}/{len(items)} written, {c['failed']} failed")
     return c

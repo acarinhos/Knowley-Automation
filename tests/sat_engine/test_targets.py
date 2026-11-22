@@ -98,15 +98,24 @@ def test_generated_metadata_is_validated_and_derived_fields_are_ignored(monkeypa
     assert q.stem_form == "word_meaning" and q.passage_topic == "science" and q.distractor_types == ["too_extreme", "partial_truth"]
     m = generator.generate(slot("math"))
     assert m.calculator is True and m.math_topic and m.context == "pure_math" and m.solve_steps == 2
-    for bad in ({"passage_topic": "cooking"}, {"passage_topic": None}, {"passage_genre": "x"}, {"distractor_types": []}, {"tags": []},
-                {"difficulty_score": 9}, {"difficulty_score": "hard"}):
+    for bad in ({"passage_topic": "cooking"}, {"passage_topic": None}, {"difficulty_score": "hard"}, {"difficulty_score": float("inf")}):
         monkeypatch.setattr(llm, "generate_json", lambda p, bad=bad, **k: {**base(p, **k), **bad})
         with pytest.raises(ValueError, match=next(iter(bad))):
             generator.generate(slot("rw"))
-    for bad in ({"math_topic": "slope"}, {"context": "weather"}, {"solve_steps": 12}):
+    for bad in ({"math_topic": "slope"}, {"context": "weather"}):
         monkeypatch.setattr(llm, "generate_json", lambda p, bad=bad, **k: {**base(p, **k), **bad})
         with pytest.raises(ValueError, match=next(iter(bad))):
             generator.generate(slot("math"))
+
+
+def test_soft_metadata_never_rejects_and_score_is_clamped(monkeypatch):
+    base = fake_llm()
+    monkeypatch.setattr(llm, "generate_json", lambda p, **k: {**base(p, **k), "passage_genre": "x", "distractor_types": [], "tags": [], "difficulty_score": 9})
+    q = generator.generate(slot("rw"))  # soft: genre -> other, distractors/tags -> None; score 9 clamped into the easy band
+    assert (q.passage_genre, q.distractor_types, q.tags, q.difficulty_score) == ("other", None, None, 3)
+    monkeypatch.setattr(llm, "generate_json", lambda p, **k: {k_: v for k_, v in {**base(p, **k), "solve_steps": 12}.items() if k_ != "tags"})
+    m = generator.generate(slot("math"))
+    assert m.solve_steps is None and m.tags is None and m.math_topic and m.context  # required fields still enforced above
 
 
 def _run(tmp_path, **kw):
@@ -200,15 +209,16 @@ def test_resume_keeps_old_items_without_new_fields(monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------- baseline + CLI
 def test_firestore_baseline_failure_is_a_warning_and_empty(monkeypatch, capsys):
-    def boom(fields):
+    def boom(fields, timeout=None):
         raise RuntimeError("no credentials")
     monkeypatch.setattr(session.report_mod, "fetch_docs", boom)
     assert session.existing_counts() == {}
     assert capsys.readouterr().out.count("\n") == 1
     seen = {}
-    monkeypatch.setattr(session.report_mod, "fetch_docs", lambda fields: seen.setdefault("f", fields) and [{"section": "rw", "passage_topic": "science"}])
+    monkeypatch.setattr(session.report_mod, "fetch_docs", lambda fields, timeout=None: seen.setdefault("f", fields) and seen.setdefault("t", timeout) and [{"section": "rw", "passage_topic": "science"}])
     assert session.existing_counts()["passage_topic"] == Counter(science=1)
     assert "stem" not in seen["f"] and "passage_topic" in seen["f"]  # projected: only the needed fields
+    assert seen["t"] <= 20  # a bad network must not stall the generation start
 
 
 @pytest.mark.parametrize("argv,want", [([], True), (["--balance-with-existing"], True), (["--no-balance-with-existing"], False)])

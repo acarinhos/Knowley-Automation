@@ -14,11 +14,7 @@ from ..schema import SATQuestion
 from ..visuals import facts, parse_spec, render_svg
 from .planner import TOPICS
 
-SKILL_STEM_FORMS = {  # allowed stem_form values per R&W skill; a single value is filled in by code
-    "Words in Context": ("word_meaning",), "Text Structure and Purpose": ("text_structure",), "Cross-Text Connections": ("cross_text",),
-    "Central Ideas and Details": ("main_idea",), "Command of Evidence": ("evidence_textual", "evidence_quantitative"),
-    "Inferences": ("inference",), "Boundaries": ("boundaries",), "Form, Structure, and Sense": ("form_structure_sense",),
-    "Rhetorical Synthesis": ("rhetorical_synthesis",), "Transitions": ("transition",)}
+SKILL_STEM_FORMS = tx.SKILL_STEM_FORMS
 TOPIC_HELP = {"literature": "fiction, poetry or literary prose", "history_social_studies": "history, civics, economics, sociology, psychology, geography",
               "humanities": "arts, music, architecture, philosophy, linguistics, cultural criticism", "science": "natural, physical, life or earth science, technology"}
 CONTEXT_HELP = {"pure_math": "abstract, no story", "science": "a science/engineering scenario", "social_science": "a survey, population, economics or social-study scenario",
@@ -268,37 +264,44 @@ def _enum(d: dict, key: str, allowed) -> str:
 def _int_in(d: dict, key: str, lo: int, hi: int) -> int:
     try:
         n = int(d.get(key))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError(f"{key} must be an integer {lo}-{hi}") from None
     if not lo <= n <= hi:
         raise ValueError(f"{key} {n} must be an integer {lo}-{hi}")
     return n
 
 
+def _soft(fn, *a, default=None):
+    """Optional metadata: a missing/invalid value becomes `default` (the backfill classifier fills it later); never rejects the question."""
+    try:
+        return fn(*a)
+    except ValueError:
+        return default
+
+
 def meta_fields(slot, d: dict) -> dict:
-    """Strictly validate the model-assigned metadata of a NEW question (derived fields are never read from the model)."""
+    """Validate the model-assigned metadata of a NEW question (derived fields are never read from the model).
+    REQUIRED (they drive balance): passage_topic, math_topic, context. SOFT (missing -> None / 'other', no rejection): tags, distractor_types,
+    solve_steps, passage_genre. difficulty_score is clamped into the band of the slot's difficulty."""
     out = {}
     if slot.section == "rw":
         out["passage_topic"] = _enum(d, "passage_topic", tx.PASSAGE_TOPICS)
-        out["passage_genre"] = _enum(d, "passage_genre", tx.PASSAGE_GENRES)
+        out["passage_genre"] = _soft(_enum, d, "passage_genre", tx.PASSAGE_GENRES, default="other")
         sf = SKILL_STEM_FORMS.get(slot.skill, tx.STEM_FORMS)
         out["stem_form"] = sf[0] if len(sf) == 1 else _enum(d, "stem_form", sf)
         dt = d.get("distractor_types")
         dt = dt if isinstance(dt, list) else [dt] if dt else []
-        got = list(dict.fromkeys(_enum({"distractor_types": x}, "distractor_types", tx.DISTRACTOR_TYPES) for x in dt))[:3]
-        if not got:
-            raise ValueError(f"distractor_types must be a list of 1-3 of: {', '.join(tx.DISTRACTOR_TYPES)}")
-        out["distractor_types"] = got
+        got = list(dict.fromkeys(x for x in (_soft(_enum, {"distractor_types": x}, "distractor_types", tx.DISTRACTOR_TYPES) for x in dt) if x))[:3]
+        out["distractor_types"] = got or None
     else:
         out["math_topic"] = _enum(d, "math_topic", tx.MATH_TOPICS.get(slot.skill, ()))
         out["context"] = _enum(d, "context", tx.CONTEXTS)
-        out["solve_steps"] = _int_in(d, "solve_steps", *tx.SOLVE_STEPS_RANGE)
+        out["solve_steps"] = _soft(_int_in, d, "solve_steps", *tx.SOLVE_STEPS_RANGE)
     tags = d.get("tags")
     tags = [re.sub(r"[^a-z0-9]+", "_", str(x).strip().lower()).strip("_")[:40] for x in tags] if isinstance(tags, list) else []
-    out["tags"] = list(dict.fromkeys(t for t in tags if t))[:tx.MAX_TAGS]
-    if not out["tags"]:
-        raise ValueError("tags must be a non-empty list of snake_case keywords")
-    out["difficulty_score"] = _int_in(d, "difficulty_score", *tx.DIFFICULTY_BANDS[slot.difficulty])
+    out["tags"] = list(dict.fromkeys(t for t in tags if t))[:tx.MAX_TAGS] or None
+    lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
+    out["difficulty_score"] = min(hi, max(lo, _int_in(d, "difficulty_score", 1, 10)))  # a score outside the band is clamped, not rejected
     return out
 
 

@@ -163,9 +163,9 @@ BASELINE_FIELDS = ("section", "skill", "difficulty", "passage_topic", "context",
 
 
 def existing_counts() -> dict:
-    """Read-only Firestore baseline (projected fields only). Any credential/network failure -> one warning line and an empty baseline."""
+    """Read-only Firestore baseline (projected fields only). Capped at 20 s; any credential/network/timeout failure -> one warning line and an empty baseline."""
     try:
-        return planner.counts_from_docs(report_mod.fetch_docs(BASELINE_FIELDS))
+        return planner.counts_from_docs(report_mod.fetch_docs(BASELINE_FIELDS, timeout=20))
     except Exception as e:  # noqa: BLE001
         print(f"warning: could not read the Firestore baseline ({type(e).__name__}: {str(e)[:120]}); balancing without existing data", flush=True)
         return {}

@@ -106,7 +106,7 @@ def test_classify_repairs_and_falls_back(monkeypatch):
     monkeypatch.setattr(classify.llm, "generate_json", fake)
     st = Counter()
     r = classify.classify_questions([rw(), mt()], stats=st, attempts=1)
-    assert r["1"] == {"passage_topic": "science", "passage_genre": "other", "stem_form": "inference", "distractor_types": ["too_extreme", "other"],
+    assert r["1"] == {"passage_topic": "science", "passage_genre": "other", "stem_form": "word_meaning", "distractor_types": ["too_extreme", "other"],
                       "tags": ["sea_voyage", "calm"], "difficulty_score": 3}  # easy band: 9 clamped to 3
     assert r["2"]["math_topic"] == "slope" and r["2"]["context"] is None and r["2"]["solve_steps"] == 8 and r["2"]["tags"] is None
     assert r["2"]["difficulty_score"] == 8 and "rw" not in json.dumps(r["2"]) and "passage_topic" not in r["2"]
@@ -131,26 +131,42 @@ def test_classify_retries_missing_and_survives_failure(monkeypatch):
 
 
 # ---------------------------------------------------------------- backfill with a fake db
+class NotFound(Exception):
+    pass
+
+
+class _Ref:
+    def __init__(self, db, k): self.db, self.id = db, k
+
+    def update(self, data):  # like Firestore: NotFound for a missing doc, never creates
+        if self.id in self.db.gone or self.id not in self.db.docs:
+            raise NotFound(self.id)
+        self.db.docs[self.id].update(data)
+
+
 class _Snap:
-    def __init__(self, db, k): self.db, self.id, self.reference = db, k, type("R", (), {"id": k})()
+    def __init__(self, db, k): self.db, self.id, self.reference = db, k, _Ref(db, k)
     def to_dict(self): return dict(self.db.docs[self.id])
 
 
 class _Batch:
     def __init__(self, db): self.db, self.ops = db, []
     def update(self, ref, data): self.ops.append((ref.id, data))
+
     def commit(self):
+        assert len(self.ops) <= 400, "Firestore batch limit"
+        if any(k in self.db.gone or k not in self.db.docs for k, _ in self.ops):
+            raise NotFound("batch")  # atomic: nothing written
         for k, d in self.ops:
-            assert k in self.db.docs
             self.db.docs[k].update(d)
         self.db.commits += 1
 
 
 class _DB:
-    def __init__(self, docs): self.docs, self.commits, self.selected = docs, 0, None
+    def __init__(self, docs): self.docs, self.commits, self.selected, self.gone = docs, 0, None, set()
     def collection(self, n): assert n == "generated_sat_questions"; return self
     def select(self, f): self.selected = f; return self
-    def stream(self): return [_Snap(self, k) for k in sorted(self.docs)]
+    def stream(self, timeout=None): return [_Snap(self, k) for k in sorted(self.docs)]
     def batch(self): return _Batch(self)
 
 
@@ -187,7 +203,7 @@ def test_backfill_gate_and_only_new_keys_and_idempotent(monkeypatch, tmp_path):
     assert r["updated"] == 2 and db.commits == 1
     assert set(db.docs["a"]) - {"section", "difficulty", "skill", "stem", "passage", "options", "answer_type", "correct_answer", "weird_unknown"} <= set(tx.NEW_FIELDS)
     assert db.docs["a"]["weird_unknown"] == 1 and db.docs["a"]["stem"] == "s" and db.docs["c"] == {"stem": "no section"}
-    assert db.docs["a"]["stem_form"] == "inference" and db.docs["b"]["difficulty_score"] == 9
+    assert db.docs["a"]["stem_form"] == "word_meaning" and db.docs["b"]["difficulty_score"] == 9
     r2 = store.backfill_taxonomy(dry_run=False, db=db, **kw)
     assert r2["to_update"] == 0 and r2["updated"] == 0 and db.commits == 1
 

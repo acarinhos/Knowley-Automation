@@ -687,6 +687,8 @@ class ReportWindow(tk.Toplevel):
             if "counts" not in e:
                 continue
             self.t_tax.insert("", "end", values=(f, "eksik", f"{e['missing']}/{e['applies']}"))
+            if (e.get("balance") or {}).get("entropy") is not None:  # open-ended fields: entropy only, never a warning
+                self.t_tax.insert("", "end", values=(f, "entropi", e["balance"]["entropy"]))
             for k, v in e["counts"].items():
                 self.t_tax.insert("", "end", values=(f, k, v))
         for x in r.get("balance_flags") or []:

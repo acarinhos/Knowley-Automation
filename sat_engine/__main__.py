@@ -100,6 +100,7 @@ def _dispatch(a, ap, providers) -> int:
               f"güncellenecek {r['to_update']}, değişmeyen {r['unchanged']}, yazılan {r['updated']}\nfallbacks: {r['fallbacks']}\nplan: {r['plan_file']}")
         for k, v in r["distribution"].items():
             print(f"  {k}: {v}")
+        print(f"  difficulty_score by band: {r['difficulty_by_band']}")
         for x in r["sample"]:
             print("  " + json.dumps(x, ensure_ascii=False)[:220])
         return 0

@@ -24,11 +24,11 @@ def _slim(d: dict) -> dict:
     return d
 
 
-def fetch_docs(fields=FIELDS) -> list[dict]:
+def fetch_docs(fields=FIELDS, timeout: float = 120) -> list[dict]:
     """Stream the collection (projected fields only). Empty/nonexistent collection -> []. Raises on credential/network errors."""
-    from .store import get_db  # initialises firebase_admin; this module never writes
+    from .store import get_db, read_stream  # initialises firebase_admin; this module never writes
     col = get_db().collection(FIRESTORE_COLLECTION)
-    return [_slim(d.to_dict() or {}) for d in col.select(list(fields)).stream(timeout=120)]
+    return [_slim(d.to_dict() or {}) for d in read_stream(col.select(list(fields)), timeout)]
 
 
 def _tz(name):
@@ -70,8 +70,12 @@ _ALLOWED = {"passage_topic": tx.PASSAGE_TOPICS, "passage_genre": tx.PASSAGE_GENR
             "context": tx.CONTEXTS}
 
 
-def balance(counts: dict, allowed) -> dict:
-    """min/max ratio and normalised Shannon entropy H/log(k) over the allowed categories (excluding 'other'); absent categories count 0."""
+_OPEN_ENDED = ("passage_genre", "distractor_types")  # naturally skewed / multi-label: entropy is shown, never judged (tags have no allowed list)
+
+
+def balance(counts: dict, allowed, judge: bool = True) -> dict:
+    """min/max ratio and normalised Shannon entropy H/log(k) over the allowed categories (excluding 'other'); absent categories count 0.
+    judge=False (open-ended fields): entropy only, min_max None, flag None."""
     cats = [a for a in allowed if a != "other"]
     c = [counts.get(a, 0) for a in cats]
     n = sum(c)
@@ -79,6 +83,8 @@ def balance(counts: dict, allowed) -> dict:
         return {"n": n, "min_max": None, "entropy": None, "flag": None}
     h = -sum(x / n * log(x / n) for x in c if x) / log(len(cats))
     mm = min(c) / max(c)
+    if not judge:
+        return {"n": n, "min_max": None, "entropy": round(h, 3), "flag": None}
     return {"n": n, "min_max": round(mm, 3), "entropy": round(h, 3), "flag": h < MIN_ENTROPY or mm < MIN_RATIO}
 
 
@@ -99,7 +105,7 @@ def taxonomy_report(docs: list) -> tuple[dict, list]:
         e = {"applies": len(sc), "missing": sum(1 for d in sc if not _vals(d, f)),
              "counts": dict(sorted(c.items(), key=lambda kv: (-kv[1], kv[0])))}
         if f in _ALLOWED:
-            e["balance"] = balance(c, _ALLOWED[f])
+            e["balance"] = balance(c, _ALLOWED[f], judge=f not in _OPEN_ENDED)
             if e["balance"]["flag"]:
                 flags.append(f"{f}: unbalanced (entropy {e['balance']['entropy']}, min/max {e['balance']['min_max']})")
         out[f] = e
@@ -208,7 +214,7 @@ def format_text(r: dict) -> str:
         if "counts" not in e:
             continue
         b = e.get("balance") or {}
-        out.append(f"  {f}: eksik {e['missing']}/{e['applies']}" + (f" | entropi {b['entropy']} min/max {b['min_max']}" if b.get("entropy") is not None else ""))
+        out.append(f"  {f}: eksik {e['missing']}/{e['applies']}" + (f" | entropi {b['entropy']}" + (f" min/max {b['min_max']}" if b.get("min_max") is not None else "") if b.get("entropy") is not None else ""))
         out += [f"      {k}: {v}" for k, v in list(e["counts"].items())[:25]]
     out += ["", "[Modül başına zorluk]"] + [f"  modül {m}: {v['counts']}" for m, v in r["taxonomy"]["difficulty_by_module"].items()]
     out += ["", "[DENGE UYARILARI]"] + ([f"  ! {x}" for x in r["balance_flags"]] or ["  yok"])

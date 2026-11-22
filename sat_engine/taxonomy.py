@@ -57,6 +57,13 @@ MATH_TOPICS: dict[str, tuple[str, ...]] = {
 }
 
 
+SKILL_STEM_FORMS = {  # allowed stem_form values per R&W skill; a single value is filled in by code
+    "Words in Context": ("word_meaning",), "Text Structure and Purpose": ("text_structure",), "Cross-Text Connections": ("cross_text",),
+    "Central Ideas and Details": ("main_idea",), "Command of Evidence": ("evidence_textual", "evidence_quantitative"),
+    "Inferences": ("inference",), "Boundaries": ("boundaries",), "Form, Structure, and Sense": ("form_structure_sense",),
+    "Rhetorical Synthesis": ("rhetorical_synthesis",), "Transitions": ("transition",)}
+
+
 def band_for(score: int) -> Optional[str]:
     return next((k for k, (lo, hi) in DIFFICULTY_BANDS.items() if lo <= score <= hi), None)
 
@@ -100,15 +107,15 @@ def F(type_, allowed, who, section, purpose, tr):
 _E = " | ".join
 FIELD_DOCS: dict[str, dict] = {
     "id": F("string", "any", "pipeline", "both", "Slot id inside a generation session (the Firestore document id is a content hash of stem+passage).", "Oturumdaki soru sıra no; Firestore belge kimliği ayrıca içerik özetidir."),
-    "section": F("string", "rw | math", "generator", "both", "Test section: Reading and Writing or Math.", "Sorunun Okuma-Yazma mı Matematik mi olduğunu söyler."),
+    "section": F("string", "rw | math", "pipeline", "both", "Test section: Reading and Writing or Math (set by code from the plan slot).", "Sorunun Okuma-Yazma mı Matematik mi olduğunu söyler."),
     "tur": F("string", "eng | math", "derived", "both", "Subject type derived from section (rw -> eng, math -> math).", "Ders türü; section alanından otomatik türer, filtrelemeyi kolaylaştırır."),
-    "module": F("int", "1 | 2", "generator", "both", "Adaptive module of the test the question belongs to.", "Sorunun hangi modülde (1 veya 2) yer aldığı."),
-    "difficulty": F("string", "easy | medium | hard", "generator", "both", "Coarse difficulty requested by the blueprint.", "Kaba zorluk seviyesi; soru dengesi için kullanılır."),
-    "domain": F("string", "official SAT domain name", "generator", "both", "Official SAT content domain (see TAXONOMY).", "Resmi SAT alanı (ör. Algebra)."),
-    "skill": F("string", "official SAT skill name", "generator", "both", "Official SAT skill inside the domain.", "Resmi SAT konu başlığı."),
+    "module": F("int", "1 | 2", "pipeline", "both", "Adaptive module of the test the question belongs to.", "Sorunun hangi modülde (1 veya 2) yer aldığı."),
+    "difficulty": F("string", "easy | medium | hard", "pipeline", "both", "Coarse difficulty requested by the blueprint.", "Kaba zorluk seviyesi; soru dengesi için kullanılır."),
+    "domain": F("string", "official SAT domain name", "pipeline", "both", "Official SAT content domain (see TAXONOMY).", "Resmi SAT alanı (ör. Algebra)."),
+    "skill": F("string", "official SAT skill name", "pipeline", "both", "Official SAT skill inside the domain.", "Resmi SAT konu başlığı."),
     "passage": F("string | null", "free text", "generator", "rw", "Passage or text the question refers to (null for math and stand-alone items).", "Soruya eşlik eden metin; matematikte genelde boş."),
     "stem": F("string", "free text", "generator", "both", "The question text itself.", "Soru kökü (asıl soru metni)."),
-    "answer_type": F("string", "mcq | grid_in", "generator", "both", "Multiple choice (A-D) or student-produced numeric response.", "Çoktan seçmeli mi yoksa sayı yazılan cevap mı."),
+    "answer_type": F("string", "mcq | grid_in", "pipeline", "both", "Multiple choice (A-D) or student-produced numeric response.", "Çoktan seçmeli mi yoksa sayı yazılan cevap mı."),
     "options": F("map | null", "keys A-D", "generator", "both", "Answer choices; null for grid_in.", "Seçenekler; grid_in sorularda boştur."),
     "options.A": F("string", "free text", "generator", "both", "Choice A text.", "A şıkkının metni."),
     "options.B": F("string", "free text", "generator", "both", "Choice B text.", "B şıkkının metni."),
@@ -123,15 +130,15 @@ FIELD_DOCS: dict[str, dict] = {
     "passage_topic": F("string | null", _E(PASSAGE_TOPICS), "classifier", "rw", "Subject area of the passage.", "Metnin konu alanı; konu dengesini ölçer."),
     "passage_genre": F("string | null", _E(PASSAGE_GENRES), "classifier", "rw", "Literary/text genre of the passage.", "Metnin türü (kurgu, deneme, şiir...)."),
     "reading_level": F("float | null", "Flesch-Kincaid grade, >= 0", "derived", "rw", "Reading difficulty of passage + stem, computed by formula (null without passage).", "Metin+soru okuma zorluğu (okul sınıfı düzeyi), formülle hesaplanır."),
-    "stem_form": F("string | null", _E(STEM_FORMS), "classifier", "rw", "Question form / what the stem asks the student to do.", "Soru kalıbı (ana fikir, çıkarım, geçiş...)."),
+    "stem_form": F("string | null", _E(STEM_FORMS), "classifier", "rw", "Question form / what the stem asks the student to do (skills with a single form get it from code).", "Soru kalıbı (ana fikir, çıkarım, geçiş...)."),
     "distractor_types": F("list[string] | null", _E(DISTRACTOR_TYPES), "classifier", "rw", "How the wrong choices are wrong (rw multiple choice only).", "Yanlış şıkların nasıl yanlış olduğu; çeldirici kalitesini izler."),
     "math_topic": F("string | null", "see MATH_TOPICS[skill]", "classifier", "math", "Finer sub-topic within the math skill.", "Matematik konusunun alt başlığı."),
     "context": F("string | null", _E(CONTEXTS), "classifier", "math", "Setting of the math problem.", "Problemin bağlamı (saf matematik, bilim, gerçek hayat...)."),
     "visual_kind": F("string", _E(VISUAL_KINDS), "derived", "both", "Kind of figure; derived from visual.spec.kind, none without visual.", "Şeklin türü; görselin spec alanından türer."),
     "solve_steps": F("int | null", "1-8", "classifier", "math", "Approximate number of solution steps.", "Çözüm için yaklaşık adım sayısı."),
-    "calculator": F("bool | null", "true", "derived", "math", "Calculator allowed (always true on the digital SAT).", "Hesap makinesi serbest mi (dijital SAT'ta hep evet)."),
-    "est_time_s": F("int", "1-600 (currently always 60)", "derived", "both", "Estimated solving time in seconds.", "Tahmini çözüm süresi (şimdilik hepsi 60 sn)."),
-    "difficulty_score": F("int | null", "1-10; easy 1-3, medium 4-7, hard 8-10", "classifier", "both", "Fine difficulty consistent with `difficulty`.", "1-10 ince zorluk puanı; difficulty bandıyla uyumlu."),
+    "calculator": F("bool | null", "true", "derived", "math", "Calculator allowed. Always true for math questions for now (every digital-SAT math item allows one); null for rw.", "Hesap makinesi serbest mi (dijital SAT'ta hep evet)."),
+    "est_time_s": F("int", "1-600 (currently always 60)", "derived", "both", "Estimated solving time in seconds. FIXED at 60 for every question for now (owner decision); not estimated per question.", "Tahmini çözüm süresi (şimdilik hepsi 60 sn)."),
+    "difficulty_score": F("int | null", "1-10; easy 1-3, medium 4-7, hard 8-10", "classifier", "both", "Fine difficulty consistent with `difficulty`. A RELATIVE RANK within the band (not an absolute scale): backfilled scores are re-spread evenly inside the band by a computable proxy when they cluster.", "1-10 ince zorluk puanı; difficulty bandıyla uyumlu."),
     "tags": F("list[string] | null", f"up to {MAX_TAGS} snake_case slugs", "classifier", "both", "Short free-form English keywords.", "Kısa İngilizce anahtar kelimeler."),
     "taxonomy_version": F("int", "1", "derived", "both", "Version of this metadata scheme the fields follow.", "Bu alan şemasının sürümü."),
     "meta.blueprint_id": F("string | null", "free text", "pipeline", "both", "Blueprint the question was generated from.", "Sorunun üretildiği şablonun kimliği."),
@@ -150,7 +157,7 @@ def fields_doc_files(out_dir) -> list[Path]:
     rows = [(k, v["type"], v["allowed"], v["who"], v["section"], v["purpose"], v["tr"]) for k, v in FIELD_DOCS.items()]
     esc = lambda s: str(s).replace("|", "\\|")  # noqa: E731
     md = ["# SAT data fields", "", "Generated by `python -m sat_engine --fields-doc` from `FIELD_DOCS` in `sat_engine/taxonomy.py`. Do not edit by hand.", "",
-          "filled_by: generator (LLM question writer) | derived (computed by code) | classifier (LLM metadata pass) | pipeline (set by the engine).", "",
+          "filled_by: generator (LLM question writer) | derived (computed in code from other fields) | classifier (LLM metadata pass: backfill for old docs, and any soft field a new question left empty) | pipeline (set by code from the plan slot / session).", "",
           "| " + " | ".join(_HEAD) + " |", "|" + "---|" * len(_HEAD)] + ["| " + " | ".join(esc(c) for c in r) + " |" for r in rows]
     p_md, p_csv = out / "SAT_DATA_FIELDS.md", out / "SAT_DATA_FIELDS.csv"
     p_md.write_text("\n".join(md) + "\n", encoding="utf-8")
