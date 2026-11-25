@@ -197,7 +197,7 @@ FIELD_DOCS: dict[str, dict] = {
 # categorisation / bookkeeping (not a College Board field). Anything not listed here is official.
 _SOURCE = {**dict.fromkeys(("id", "tur", "session_id", "visual", "visual.spec", "visual.svg", "taxonomy_version", "meta.blueprint_id", "meta.provider", "meta.model",
                             "meta.created_at", "meta.originality_score", "passage_genre", "stem_form", "distractor_types", "math_topic", "context", "solve_steps",
-                            "tags", "reading_level", "est_time_s", "visual_kind"), "ours"), "difficulty_score": "official-scale"}
+                            "tags", "reading_level", "est_time_s", "visual_kind", "calculator"), "ours"), "difficulty_score": "official-scale"}
 for _k, _v in FIELD_DOCS.items():
     _v["official"] = _SOURCE.get(_k, "official")
 _HEAD = ("key", "type", "allowed_values", "filled_by", "official", "section", "purpose", "ne_ise_yarar")

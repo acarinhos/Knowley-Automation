@@ -186,7 +186,7 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     accepted: dict[int, SATQuestion] = {int(i): SATQuestion.model_validate(d) for i, d in done.items()}
     for q in accepted.values():
         checker.add(q)
-    report = {"session_id": sid, "seed": seed, "sections": {}, "failures": [], "rejections": Counter(), "ok": True}
+    report = {"session_id": sid, "seed": seed, "sections": {}, "failures": [], "rejections": Counter(), "ok": True, "resumed": bool(done)}
     lock = threading.Lock()  # guards checker, accepted, report counters and the output file
 
     def sync():

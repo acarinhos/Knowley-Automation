@@ -200,6 +200,8 @@ def _dispatch(a, ap, providers) -> int:
         print(f"rejected x{n}: {why}")
     if "balance" in r:
         print(format_balance(r["balance"], r["balance_flags"]))
+    if a.save and (a.limit or r.get("resumed")):  # limitation: save_questions skips existing docs and cannot read their numbers
+        print("WARNING: order_in_module numbering is final only after the whole session is saved in one run (this run was resumed or used --limit)")
     print(f"session={r['session_id']} store={r['store']}")
     return 0 if r["ok"] else 1
 

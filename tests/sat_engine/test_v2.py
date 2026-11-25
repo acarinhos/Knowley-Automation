@@ -177,3 +177,27 @@ def test_field_docs_official_column_and_options_doc(tmp_path):
     want |= {("domain", d) for s in TAXONOMY.values() for d in s} | {("skill", k) for s in TAXONOMY.values() for ks in s.values() for k in ks}
     assert want <= got
     assert all(r[4] and r[5] for r in csv.reader((tmp_path / "SAT_CATEGORY_OPTIONS.csv").open(encoding="utf-8-sig")))  # EN + TR meaning everywhere
+
+
+def test_bad_score_docs_stay_v1_and_are_listed(tmp_path):
+    d = _docs(1, 6)
+    d["s0-00"]["difficulty_score"] = 9  # easy doc with a medium/hard old score: invalid for its band
+    r = mg.migrate_taxonomy_v2(db=_DB(d), plan_out=tmp_path / "p.json")
+    plan = json.loads((tmp_path / "p.json").read_text(encoding="utf-8"))
+    assert "s0-00" not in plan["updates"] and r["bad_score"] == 1 and r["bad_score_ids"] == ["s0-00"]
+    assert plan["summary"]["bad_score_ids"] == ["s0-00"] and "s0-01" in plan["updates"]
+
+
+def test_save_warns_when_resumed_or_limited(monkeypatch, capsys):
+    import sat_engine.__main__ as m
+
+    rep = {"sections": {}, "failures": [], "ok": True, "session_id": "s", "store": {}, "resumed": False}
+    monkeypatch.setattr(m, "run_session", lambda *a, **k: dict(rep))
+    argv = ["--save", "--no-balance-with-existing"]
+    main(argv)
+    assert "order_in_module numbering" not in capsys.readouterr().out
+    main(argv + ["--limit", "3"])
+    assert "order_in_module numbering is final only after the whole session is saved in one run" in capsys.readouterr().out
+    monkeypatch.setattr(m, "run_session", lambda *a, **k: {**rep, "resumed": True})
+    main(argv)
+    assert "WARNING: order_in_module" in capsys.readouterr().out

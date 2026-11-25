@@ -194,7 +194,7 @@ def build_prompt(slot) -> str:
         "explanation": "string"}
     lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
     shape["tags"] = f"list of 1-{tx.MAX_TAGS} short lowercase snake_case English keywords"
-    shape["difficulty_score"] = f"integer {lo}-{hi}" + (f" (aim for {slot.target_difficulty_score}; official 1-7 scale: easy 1-3, medium 4-5, hard 6-7)" if slot.target_difficulty_score else "")
+    shape["difficulty_score"] = f"integer {lo}-{hi}" + (f" (aim for {slot.target_difficulty_score}; 1-7 official scale: easy 1-3, medium 4-5, hard 6-7)" if slot.target_difficulty_score else "")
     if rw:
         shape["passage_topic"] = " | ".join(tx.PASSAGE_TOPICS)
         shape["passage_genre"] = " | ".join(tx.PASSAGE_GENRES)
@@ -301,7 +301,11 @@ def meta_fields(slot, d: dict) -> dict:
     tags = [re.sub(r"[^a-z0-9]+", "_", str(x).strip().lower()).strip("_")[:40] for x in tags] if isinstance(tags, list) else []
     out["tags"] = list(dict.fromkeys(t for t in tags if t))[:tx.MAX_TAGS] or None
     lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
-    out["difficulty_score"] = min(hi, max(lo, _int_in(d, "difficulty_score", 1, 10)))  # tolerant parse (a model may still emit the old 1-10 scale); outside the band is clamped, not rejected
+    n = _int_in(d, "difficulty_score", 1, 10)  # tolerant parse: a model may still answer on the old 1-10 scale
+    if n > tx.DIFFICULTY_BANDS["hard"][1]:  # 8-10 is the old scale: map by legacy rank logic, else fall back to the planner target (never clamp to the band edge)
+        m = tx.legacy_score(n, slot.difficulty)
+        n = m if lo <= m <= hi else (slot.target_difficulty_score or (lo + hi) // 2)
+    out["difficulty_score"] = min(hi, max(lo, n))
     return out
 
 

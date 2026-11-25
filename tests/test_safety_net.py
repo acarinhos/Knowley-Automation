@@ -9,6 +9,7 @@ from sat_engine.__main__ import main
 from tests.sat_engine.test_store import q
 
 MSG = "tests must not touch real Firestore"
+pytestmark = pytest.mark.expects_block  # every test here deliberately triggers a block
 
 
 def _plans(tmp_path):
@@ -60,3 +61,16 @@ def test_http_blocked():
 
     with pytest.raises(RuntimeError, match="real LLM/HTTP"):
         requests.get("http://example.invalid")
+
+
+def test_claude_cli_blocked():
+    import subprocess
+
+    from tests.conftest import BLOCK_HITS
+
+    n = len(BLOCK_HITS)
+    for f, a in ((subprocess.run, ["claude", "-p"]), (subprocess.Popen, [r"C:\x\claude.exe", "-p"])):
+        with pytest.raises(RuntimeError, match="real claude CLI"):
+            f(a)
+    assert len(BLOCK_HITS) == n + 2  # hits are recorded even if a caller swallows the error
+    subprocess.run(["python", "--version"], capture_output=True)  # other executables are untouched

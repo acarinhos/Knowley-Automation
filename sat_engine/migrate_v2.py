@@ -41,15 +41,19 @@ def migrate_taxonomy_v2(db=None, plan_out=None) -> dict:
             c["skipped_other"] += 1
         else:
             docs[d.id] = v
-    scored = {}
+    scored, bad = {}, []
     for i, v in docs.items():
         sc, (lo, hi) = v.get("difficulty_score"), tx.DIFFICULTY_BANDS_V1[v["difficulty"]]
         if sc is None:
             c["no_score"] += 1
         elif not _isint(sc) or not lo <= sc <= hi:
-            c["bad_score"] += 1  # not a valid old score for its band: left untouched
+            c["bad_score"] += 1  # not a valid old score for its band: stays v1 (no taxonomy_version=2) so it is re-planned and reported
+            bad.append(i)
         else:
             scored[i] = (v["difficulty"], sc)
+    for i in bad:
+        del docs[i]
+    c["bad_score_ids"] = sorted(bad)
     new = tx.rank_respread(scored)
     order = tx.assign_order({i: {"group": v["session_id"], "section": v["section"], "module": v["module"], "difficulty": v["difficulty"],
                                  "difficulty_score": new.get(i)} for i, v in docs.items() if v.get("session_id")})
