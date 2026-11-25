@@ -194,7 +194,7 @@ def build_prompt(slot) -> str:
         "explanation": "string"}
     lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
     shape["tags"] = f"list of 1-{tx.MAX_TAGS} short lowercase snake_case English keywords"
-    shape["difficulty_score"] = f"integer {lo}-{hi}" + (f" (aim for {slot.target_difficulty_score}; 1-7 official scale: easy 1-3, medium 4-5, hard 6-7)" if slot.target_difficulty_score else "")
+    shape["difficulty_score"] = f"integer {lo}-{hi} (1-7 official scale: easy 1-3, medium 4-5, hard 6-7)" + (f"; aim for {slot.target_difficulty_score}" if slot.target_difficulty_score else "")
     if rw:
         shape["passage_topic"] = " | ".join(tx.PASSAGE_TOPICS)
         shape["passage_genre"] = " | ".join(tx.PASSAGE_GENRES)
