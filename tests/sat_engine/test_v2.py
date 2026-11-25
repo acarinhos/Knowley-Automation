@@ -134,7 +134,7 @@ def test_migration_batches_and_per_doc_fallback(monkeypatch, tmp_path):
 def test_cli_migrate_is_plan_only(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv(store.WRITES_ENV, "1")
     db = _DB(_docs())
-    monkeypatch.setattr(mg, "get_db", lambda: db)
+    monkeypatch.setattr(store, "get_db", lambda: db)
     assert main(["--migrate-taxonomy-v2", "--plan-out", str(tmp_path / "p.json"), "--save"]) == 0  # --save alone (no --plan-in) still writes nothing
     assert "PLAN ONLY" in capsys.readouterr().out and not db.commits
     assert main(["--migrate-taxonomy-v2", "--plan-in", str(tmp_path / "p.json")]) == 0

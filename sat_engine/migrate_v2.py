@@ -10,7 +10,8 @@ from pathlib import Path
 from . import taxonomy as tx
 from .config import FIRESTORE_COLLECTION, get_env, is_truthy
 from .schema import TUR
-from .store import PLAN_VERSION, WRITES_ENV, _check_collection, _commit_updates, _write_plan, get_db, read_stream
+from .store import PLAN_VERSION, WRITES_ENV, _check_collection, _commit_updates, _write_plan, read_stream
+from . import store as _store
 
 V2_PLAN = Path(__file__).parent / "output" / "migrate_v2_plan.json"
 V2_KEYS = frozenset({"difficulty_score", "taxonomy_version", "order_in_module"})
@@ -28,7 +29,7 @@ def migrate_taxonomy_v2(db=None, plan_out=None) -> dict:
     """Read-only: plan the update for every doc with taxonomy_version < 2 (missing counts as old); v2 docs are skipped (idempotent).
     Scores: rank mapping per band over ALL docs together (tx.rank_respread); order_in_module per (session_id, section, module)."""
     _check_collection(FIRESTORE_COLLECTION)
-    db = db or get_db()
+    db = db or _store.get_db()
     docs = {}
     c = {"total": 0, "skipped_v2": 0, "skipped_other": 0, "no_score": 0, "bad_score": 0, "no_order": 0}
     for d in read_stream(db.collection(FIRESTORE_COLLECTION).select(_FIELDS)):
@@ -96,7 +97,7 @@ def apply_v2_plan(plan_in, dry_run: bool = True, db=None, progress=print) -> dic
     bad = sorted({k for u in ups.values() for k in (u if isinstance(u, dict) else {"<not a dict>": 0}) if k not in V2_KEYS})
     if bad:
         raise ValueError(f"plan: keys outside {sorted(V2_KEYS)}: {bad}")
-    db = db or get_db()
+    db = db or _store.get_db()
     cur = {d.id: (d.reference, d.to_dict() or {}) for d in read_stream(db.collection(FIRESTORE_COLLECTION).select(_FIELDS))}
     todo, keys, invalid, already = {}, Counter(), Counter(), 0
     missing = sorted(i for i in ups if i not in cur)

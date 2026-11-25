@@ -9,7 +9,8 @@ from pathlib import Path
 from .config import ENV_DIR, FIRESTORE_COLLECTION, get_env, is_truthy
 from .pipeline.session import OUTPUT_DIR, read_store
 from .schema import SATQuestion
-from .store import WRITES_ENV, _check_collection, build_doc, doc_id, get_db
+from .store import WRITES_ENV, _check_collection, build_doc, doc_id
+from . import store as _store
 
 LIMIT = 1024 * 1024  # Firestore document limit (1 MiB)
 SUGGESTED = (
@@ -35,7 +36,7 @@ def firebase_readonly(ids: list[str]) -> list[str]:
     """Initialise firebase_admin and issue READ queries only. Never prints keys; errors are reported by class and a short message."""
     lines = []
     try:
-        db = get_db()
+        db = _store.get_db()
         import firebase_admin
         app = firebase_admin.get_app()
         pid = getattr(app, "project_id", None) or getattr(getattr(app, "credential", None), "project_id", None)
