@@ -15,7 +15,7 @@ def _plan(tmp_path, updates, **summary):
 
 
 GOOD = {"a": {"passage_topic": "science", "stem_form": "word_meaning", "tags": ["x"], "difficulty_score": 2, "taxonomy_version": 1, "est_time_s": 60},
-        "b": {"math_topic": "slope", "context": "pure_math", "solve_steps": 2, "difficulty_score": 9, "visual_kind": "function_graph", "calculator": True}}
+        "b": {"math_topic": "slope", "context": "pure_math", "solve_steps": 2, "difficulty_score": 7, "visual_kind": "function_graph", "calculator": True}}
 
 
 def _no_llm(monkeypatch):
@@ -41,7 +41,7 @@ def test_write_only_new_keys_never_overwrite_skips_missing(monkeypatch, tmp_path
     r = store.apply_taxonomy_plan(_plan(tmp_path, plan), dry_run=False, db=db, progress=lambda m: None)
     assert r["updated"] == 2 and r["missing"] == 1 and r["missing_ids"] == ["ghost"] and "ghost" not in db.docs
     assert db.docs["a"]["tags"] == ["keep"] and db.docs["a"]["passage_topic"] == "science" and db.docs["a"]["weird_unknown"] == 1
-    assert db.docs["b"]["difficulty_score"] == 9 and db.docs["c"] == {"stem": "no section"}
+    assert db.docs["b"]["difficulty_score"] == 7 and db.docs["c"] == {"stem": "no section"}
     assert store.apply_taxonomy_plan(_plan(tmp_path, plan), dry_run=False, db=db)["to_update"] == 0  # idempotent
 
 

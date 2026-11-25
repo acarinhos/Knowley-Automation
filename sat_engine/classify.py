@@ -124,12 +124,12 @@ def _prompt(items: list[tuple[str, dict]]) -> str:
         "Allowed values (use ONLY these exact strings):",
         f"- Reading/Writing (section rw): passage_topic: {ex(tx.PASSAGE_TOPICS)}; passage_genre: {ex(tx.PASSAGE_GENRES)}; "
         f"stem_form: {ex(tx.STEM_FORMS)}; distractor_types: list of the way each WRONG choice is wrong, from {ex(tx.DISTRACTOR_TYPES)}.",
-        f"- Math (section math): math_topic: one of the topics listed per question; context: {ex(tx.CONTEXTS)}; solve_steps: integer {tx.SOLVE_STEPS_RANGE[0]}-{tx.SOLVE_STEPS_RANGE[1]}.",
-        f"- Both: tags: up to {tx.MAX_TAGS} short lowercase snake_case English keywords; difficulty_score: integer 1-10 that fits the question's "
+        f"- Math (section math): math_topic: one of the topics listed per question; context: {ex(tx.CONTEXTS)} (pure_math = no story; science = a science scenario; social_science = a social-studies scenario; real_life = a real-world scenario); solve_steps: integer {tx.SOLVE_STEPS_RANGE[0]}-{tx.SOLVE_STEPS_RANGE[1]}.",
+        f"- Both: tags: up to {tx.MAX_TAGS} short lowercase snake_case English keywords; difficulty_score: integer 1-7 (the official College Board score-report scale) that fits the question's "
         f"stated difficulty band ({bands}); inside the band, higher = harder.",
         "difficulty_score rubric: easy 1-3 = single step or recall, obvious distractors (1 trivial, 3 needs a little care); "
-        "medium 4-7 = 2-3 steps or moderate inference (4 simple two-step, 5-6 typical, 7 demanding with a trap); "
-        "hard 8-10 = multi-step, subtle distractors, easy to slip (8 hard, 9 very hard, 10 hardest SAT level). "
+        "medium 4-5 = 2-3 steps or moderate inference (4 simple two-step, 5 demanding with a trap); "
+        "hard 6-7 = multi-step, subtle distractors, easy to slip (6 hard, 7 hardest SAT level). "
         "Use the FULL range of the band: judge each question on its own, do not give most questions the same score.",
         "Omit fields that do not apply to the question's section. Output nothing but the JSON.", ""]
     for i, q in items:

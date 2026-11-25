@@ -48,7 +48,7 @@ def test_deficit_selector_balances_the_whole_session():
         if c:
             assert set(c) <= set(topics) and max(c.values()) - min(c.get(t, 0) for t in topics) <= 1, sk
     ctx = Counter(s.target_context for s in math_)
-    assert ctx["pure_math"] / len(math_) <= 0.5 and set(ctx) == set(tx.CONTEXTS) and ctx["pure_math"] > ctx["social_science"]
+    assert 0.6 <= ctx["pure_math"] / len(math_) <= 0.8 and set(ctx) == set(tx.CONTEXTS) and all(v / len(math_) <= 0.2 for k, v in ctx.items() if k != "pure_math")
     for band, (lo, hi) in tx.DIFFICULTY_BANDS.items():
         c = Counter(s.target_difficulty_score for s in p if s.difficulty == band)
         assert set(c) == set(range(lo, hi + 1)) and max(c.values()) - min(c.values()) <= 1, band
@@ -112,10 +112,20 @@ def test_soft_metadata_never_rejects_and_score_is_clamped(monkeypatch):
     base = fake_llm()
     monkeypatch.setattr(llm, "generate_json", lambda p, **k: {**base(p, **k), "passage_genre": "x", "distractor_types": [], "tags": [], "difficulty_score": 9})
     q = generator.generate(slot("rw"))  # soft: genre -> other, distractors/tags -> None; score 9 clamped into the easy band
-    assert (q.passage_genre, q.distractor_types, q.tags, q.difficulty_score) == ("other", None, None, 3)
+    assert (q.passage_genre, q.distractor_types, q.tags) == ("other", None, None) and 1 <= q.difficulty_score <= 3  # old-scale 9 is not an easy score: planner target / midpoint, not the band edge
     monkeypatch.setattr(llm, "generate_json", lambda p, **k: {k_: v for k_, v in {**base(p, **k), "solve_steps": 12}.items() if k_ != "tags"})
     m = generator.generate(slot("math"))
     assert m.solve_steps is None and m.tags is None and m.math_topic and m.context  # required fields still enforced above
+
+
+def test_old_scale_score_is_mapped_not_clamped(monkeypatch):
+    base = fake_llm()
+    s = slot("rw")
+    for sc, want in ((8, 6), (9, 6), (10, 7)):
+        s.difficulty = "hard"
+        monkeypatch.setattr(llm, "generate_json", lambda p, sc=sc, **k: {**base(p, **k), "difficulty_score": sc})
+        assert generator.generate(s).difficulty_score == want  # legacy rank mapping 8-10 -> 6-7 (not clamped to 7)
+    assert "1-7 official scale: easy 1-3, medium 4-5, hard 6-7" in generator.build_prompt(s)
 
 
 def _run(tmp_path, **kw):

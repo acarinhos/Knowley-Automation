@@ -35,6 +35,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ids", help="with --backfill-taxonomy: comma list of document ids")
     ap.add_argument("--plan-out", help="with --backfill-taxonomy: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
     ap.add_argument("--plan-in", help="with --backfill-taxonomy: apply this reviewed plan file exactly (no LLM; still dry run unless --save + env flag)")
+    ap.add_argument("--migrate-taxonomy-v2", action="store_true", help="migrate old docs to taxonomy v2 (1-7 difficulty_score, order_in_module): plan only unless --plan-in PATH --save + env flag")
+    ap.add_argument("--options-doc", action="store_true", help="write sat_engine/docs/SAT_CATEGORY_OPTIONS.md/.csv (every category and its allowed options) and exit")
     ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
     ap.add_argument("--balance-with-existing", action=argparse.BooleanOptionalAction, default=True,
                     help="plan balance targets against the distribution already in Firestore (read-only) and in the session file (default on)")
@@ -89,6 +91,26 @@ def _dispatch(a, ap, providers) -> int:
     if a.fields_doc:
         from .taxonomy import fields_doc_files
         print("\n".join(map(str, fields_doc_files(Path(__file__).parent / "docs"))))
+        return 0
+    if a.options_doc:
+        from .optionsdoc import options_doc_files
+        print("\n".join(map(str, options_doc_files(Path(__file__).parent / "docs"))))
+        return 0
+    if a.migrate_taxonomy_v2:  # the only command that may overwrite difficulty_score/taxonomy_version; never reaches run_session
+        from .migrate_v2 import apply_v2_plan, migrate_taxonomy_v2
+        try:
+            if a.plan_in:
+                r = apply_v2_plan(a.plan_in, dry_run=not a.save)
+                print(f"migrate-taxonomy-v2 --plan-in ({'DRY RUN' if r['dry_run'] else 'WRITE'}): plandaki doc {r['plan_docs']}, yazilacak doc {r['to_update']}, "
+                      f"zaten v2 {r['already_v2']}, yok {r['missing']}, gecersiz deger {r['invalid']}, yazilan {r['updated']}, basarisiz {r['failed']}\nkeys: {r['keys']}")
+            else:
+                r = migrate_taxonomy_v2(plan_out=a.plan_out)
+                print(f"migrate-taxonomy-v2 (PLAN ONLY, nothing written): total {r['total']}, to_update {r['to_update']}, already v2 {r['skipped_v2']}, "
+                      f"other skipped {r['skipped_other']}, no score {r['no_score']}, bad score {r['bad_score']}, no order {r['no_order']}\n"
+                      f"before: {r['difficulty_by_band_before']}\nafter:  {r['difficulty_by_band_after']}\norder_in_module ranges: {r['order_in_module_ranges']}\nplan: {r['plan_file']}")
+        except Exception as e:  # noqa: BLE001
+            print(f"migrate-taxonomy-v2 failed/refused: {type(e).__name__}: {str(e)[:200]}")
+            return 1
         return 0
     if a.backfill_taxonomy:  # only adds the new metadata keys; never reaches run_session
         from .store import apply_taxonomy_plan, backfill_taxonomy
@@ -178,6 +200,8 @@ def _dispatch(a, ap, providers) -> int:
         print(f"rejected x{n}: {why}")
     if "balance" in r:
         print(format_balance(r["balance"], r["balance_flags"]))
+    if a.save and (a.limit or r.get("resumed")):  # limitation: save_questions skips existing docs and cannot read their numbers
+        print("WARNING: order_in_module numbering is final only after the whole session is saved in one run (this run was resumed or used --limit)")
     print(f"session={r['session_id']} store={r['store']}")
     return 0 if r["ok"] else 1
 

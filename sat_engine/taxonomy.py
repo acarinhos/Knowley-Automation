@@ -3,11 +3,12 @@ All names and values are English snake_case slugs."""
 from __future__ import annotations
 
 import csv
+import hashlib
 import re
 from pathlib import Path
 from typing import Optional
 
-TAXONOMY_VERSION = 1
+TAXONOMY_VERSION = 2  # 2 = official 1-7 difficulty_score scale + order_in_module (1 = old 1-10 scale)
 DEFAULT_EST_TIME_S = 60  # owner decision: every question is 60 s for now
 EST_TIME_RANGE = (1, 600)
 
@@ -20,7 +21,12 @@ DISTRACTOR_TYPES = ("too_extreme", "out_of_scope", "wrong_inference", "partial_t
 CONTEXTS = ("pure_math", "science", "social_science", "real_life")
 VISUAL_KINDS = ("none", "function_graph", "scatter_with_line", "bar_chart", "histogram", "dot_plot", "table", "number_line",
                 "coordinate_lines", "geometry", "circle_sector")
-DIFFICULTY_BANDS = {"easy": (1, 3), "medium": (4, 7), "hard": (8, 10)}
+# OFFICIAL College Board practice score-report scale: 1-7, Easy = 1-3, Medium = 4-5, Hard = 6-7
+DIFFICULTY_BANDS = {"easy": (1, 3), "medium": (4, 5), "hard": (6, 7)}
+DIFFICULTY_BANDS_V1 = {"easy": (1, 3), "medium": (4, 7), "hard": (8, 10)}  # legacy taxonomy_version 1 (only used to read old data)
+ORDER_RANGE = (1, 60)
+# Math context split (ours; the official pages only say ~30% of Math items are set in context: science, social studies or real-world)
+CONTEXT_SHARES = {"pure_math": 0.70, "science": 0.12, "social_science": 0.09, "real_life": 0.09}
 SOLVE_STEPS_RANGE = (1, 8)
 MAX_TAGS = 6
 
@@ -66,6 +72,45 @@ SKILL_STEM_FORMS = {  # allowed stem_form values per R&W skill; a single value i
 
 def band_for(score: int) -> Optional[str]:
     return next((k for k, (lo, hi) in DIFFICULTY_BANDS.items() if lo <= score <= hi), None)
+
+
+def _h(i) -> str:
+    return hashlib.sha256(str(i).encode()).hexdigest()
+
+
+def rank_respread(rows: dict) -> dict:
+    """v1 -> v2 score mapping. rows: {id: (band, old_score)} for ALL docs together. Per band, order by (old score, stable hash of id) and split
+    into equal-size groups over the new band values (easy 1,2,3; medium 4,5; hard 6,7): even distribution, relative order kept."""
+    out = {}
+    for band, (lo, hi) in DIFFICULTY_BANDS.items():
+        ids = sorted((i for i, (b, _) in rows.items() if b == band), key=lambda i: (rows[i][1], _h(i)))
+        k = hi - lo + 1
+        out.update({i: lo + r * k // len(ids) for r, i in enumerate(ids)})
+    return out
+
+
+def legacy_score(score, band):
+    """Single-doc fallback of the v1 -> v2 mapping (proportional position inside the band) for loading ONE old doc; the migration uses rank_respread."""
+    v1 = DIFFICULTY_BANDS_V1.get(band)
+    if not isinstance(score, int) or isinstance(score, bool) or v1 is None or not v1[0] <= score <= v1[1]:
+        return score
+    lo, hi = DIFFICULTY_BANDS[band]
+    return lo + (score - v1[0]) * (hi - lo + 1) // (v1[1] - v1[0] + 1)
+
+
+def assign_order(rows: dict) -> dict:
+    """order_in_module. rows: {key: {section, module, difficulty, difficulty_score, [group]}} -> {key: 1-based position} per (group, section, module),
+    easiest to hardest (band, score, stable hash). Groups larger than ORDER_RANGE[1] get no order."""
+    groups: dict = {}
+    for k, r in rows.items():
+        groups.setdefault((r.get("group"), r["section"], r["module"]), []).append(k)
+    out = {}
+    for ks in groups.values():
+        if len(ks) > ORDER_RANGE[1]:
+            continue
+        key = lambda k: (list(DIFFICULTY_BANDS).index(rows[k]["difficulty"]), rows[k].get("difficulty_score") or 0, _h(k))  # noqa: E731
+        out.update({k: n for n, k in enumerate(sorted(ks, key=key), 1)})
+    return out
 
 
 def visual_kind_of(visual) -> str:
@@ -133,30 +178,39 @@ FIELD_DOCS: dict[str, dict] = {
     "stem_form": F("string | null", _E(STEM_FORMS), "classifier", "rw", "Question form / what the stem asks the student to do (skills with a single form get it from code).", "Soru kalıbı (ana fikir, çıkarım, geçiş...)."),
     "distractor_types": F("list[string] | null", _E(DISTRACTOR_TYPES), "classifier", "rw", "How the wrong choices are wrong (rw multiple choice only).", "Yanlış şıkların nasıl yanlış olduğu; çeldirici kalitesini izler."),
     "math_topic": F("string | null", "see MATH_TOPICS[skill]", "classifier", "math", "Finer sub-topic within the math skill.", "Matematik konusunun alt başlığı."),
-    "context": F("string | null", _E(CONTEXTS), "classifier", "math", "Setting of the math problem.", "Problemin bağlamı (saf matematik, bilim, gerçek hayat...)."),
+    "context": F("string | null", _E(CONTEXTS), "classifier", "math", "Setting of the math problem: pure math, or a science / social studies / real-world scenario (official: about 30% of Math items are set in context). Our target split: pure_math 70%, science 12%, social_science 9%, real_life 9%.", "Problemin bağlamı (saf matematik, bilim, sosyal bilimler, gerçek hayat); hedef pay %70/12/9/9."),
     "visual_kind": F("string", _E(VISUAL_KINDS), "derived", "both", "Kind of figure; derived from visual.spec.kind, none without visual.", "Şeklin türü; görselin spec alanından türer."),
     "solve_steps": F("int | null", "1-8", "classifier", "math", "Approximate number of solution steps.", "Çözüm için yaklaşık adım sayısı."),
     "calculator": F("bool | null", "true", "derived", "math", "Calculator allowed. Always true for math questions for now (every digital-SAT math item allows one); null for rw.", "Hesap makinesi serbest mi (dijital SAT'ta hep evet)."),
     "est_time_s": F("int", "1-600 (currently always 60)", "derived", "both", "Estimated solving time in seconds. FIXED at 60 for every question for now (owner decision); not estimated per question.", "Tahmini çözüm süresi (şimdilik hepsi 60 sn)."),
-    "difficulty_score": F("int | null", "1-10; easy 1-3, medium 4-7, hard 8-10", "classifier", "both", "Fine difficulty consistent with `difficulty`. A RELATIVE RANK within the band (not an absolute scale): backfilled scores are re-spread evenly inside the band by a computable proxy when they cluster.", "1-10 ince zorluk puanı; difficulty bandıyla uyumlu."),
+    "difficulty_score": F("int | null", "1-7; easy 1-3, medium 4-5, hard 6-7", "classifier", "both", "Fine difficulty on the OFFICIAL College Board practice score-report scale (1-7; Easy 1-3, Medium 4-5, Hard 6-7), consistent with `difficulty`. Inside a band it is a RELATIVE RANK: planner targets and the v2 migration spread scores evenly across the band values.", "Resmi 1-7 zorluk ölçeği (kolay 1-3, orta 4-5, zor 6-7); difficulty bandıyla uyumlu."),
+    "order_in_module": F("int | null", "1-60", "derived", "both", "1-based position of the question inside its (section, module) in a session, easiest to hardest (official convention: questions are arranged from easiest to hardest within each module). Derived when a session is finalised.", "Sorunun modülündeki sırası (kolaydan zora); oturum bitince türetilir."),
     "tags": F("list[string] | null", f"up to {MAX_TAGS} snake_case slugs", "classifier", "both", "Short free-form English keywords.", "Kısa İngilizce anahtar kelimeler."),
-    "taxonomy_version": F("int", "1", "derived", "both", "Version of this metadata scheme the fields follow.", "Bu alan şemasının sürümü."),
+    "taxonomy_version": F("int", "1 | 2 (2 = 1-7 difficulty_score + order_in_module)", "derived", "both", "Version of this metadata scheme the fields follow.", "Bu alan şemasının sürümü."),
     "meta.blueprint_id": F("string | null", "free text", "pipeline", "both", "Blueprint the question was generated from.", "Sorunun üretildiği şablonun kimliği."),
     "meta.provider": F("string | null", "gemini | groq | cohere | nvidia | claude | ...", "pipeline", "both", "LLM provider that wrote the question.", "Soruyu yazan LLM sağlayıcı."),
     "meta.model": F("string | null", "free text", "pipeline", "both", "Model name used.", "Kullanılan model adı."),
     "meta.created_at": F("string", "ISO-8601 UTC", "pipeline", "both", "Creation time.", "Oluşturulma zamanı."),
     "meta.originality_score": F("float | null", "0-1", "pipeline", "both", "Similarity-based originality score.", "Özgünlük puanı (1 = tamamen özgün)."),
 }
-_HEAD = ("key", "type", "allowed_values", "filled_by", "section", "purpose", "ne_ise_yarar")
+# `official` column: official = stored as College Board defines it; official-scale = our value follows the official score-report scale; ours = our own
+# categorisation / bookkeeping (not a College Board field). Anything not listed here is official.
+_SOURCE = {**dict.fromkeys(("id", "tur", "session_id", "visual", "visual.spec", "visual.svg", "taxonomy_version", "meta.blueprint_id", "meta.provider", "meta.model",
+                            "meta.created_at", "meta.originality_score", "passage_genre", "stem_form", "distractor_types", "math_topic", "context", "solve_steps",
+                            "tags", "reading_level", "est_time_s", "visual_kind", "calculator"), "ours"), "difficulty_score": "official-scale"}
+for _k, _v in FIELD_DOCS.items():
+    _v["official"] = _SOURCE.get(_k, "official")
+_HEAD = ("key", "type", "allowed_values", "filled_by", "official", "section", "purpose", "ne_ise_yarar")
 
 
 def fields_doc_files(out_dir) -> list[Path]:
     """Write SAT_DATA_FIELDS.md and .csv from FIELD_DOCS; returns the paths."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    rows = [(k, v["type"], v["allowed"], v["who"], v["section"], v["purpose"], v["tr"]) for k, v in FIELD_DOCS.items()]
+    rows = [(k, v["type"], v["allowed"], v["who"], v["official"], v["section"], v["purpose"], v["tr"]) for k, v in FIELD_DOCS.items()]
     esc = lambda s: str(s).replace("|", "\\|")  # noqa: E731
     md = ["# SAT data fields", "", "Generated by `python -m sat_engine --fields-doc` from `FIELD_DOCS` in `sat_engine/taxonomy.py`. Do not edit by hand.", "",
+          "official: official (stored as College Board defines it) | official-scale (follows the official score-report scale) | ours (our own categorisation / bookkeeping; all questions are ORIGINAL, never copied).", "",
           "filled_by: generator (LLM question writer) | derived (computed in code from other fields) | classifier (LLM metadata pass: backfill for old docs, and any soft field a new question left empty) | pipeline (set by code from the plan slot / session).", "",
           "| " + " | ".join(_HEAD) + " |", "|" + "---|" * len(_HEAD)] + ["| " + " | ".join(esc(c) for c in r) + " |" for r in rows]
     p_md, p_csv = out / "SAT_DATA_FIELDS.md", out / "SAT_DATA_FIELDS.csv"

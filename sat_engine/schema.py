@@ -99,9 +99,10 @@ class SATQuestion(BaseModel):
     solve_steps: Optional[int] = Field(default=None, ge=tx.SOLVE_STEPS_RANGE[0], le=tx.SOLVE_STEPS_RANGE[1])
     calculator: Optional[bool] = None
     est_time_s: Optional[int] = Field(default=None, ge=tx.EST_TIME_RANGE[0], le=tx.EST_TIME_RANGE[1])
-    difficulty_score: Optional[int] = Field(default=None, ge=1, le=10)
+    difficulty_score: Optional[int] = Field(default=None, ge=tx.DIFFICULTY_BANDS["easy"][0], le=tx.DIFFICULTY_BANDS["hard"][1])
     tags: Optional[list[str]] = Field(default=None, max_length=tx.MAX_TAGS)
     taxonomy_version: Optional[int] = Field(default=None, ge=1)
+    order_in_module: Optional[int] = Field(default=None, ge=tx.ORDER_RANGE[0], le=tx.ORDER_RANGE[1])  # derived when a session is finalised
 
     @model_validator(mode="before")
     @classmethod
@@ -122,6 +123,9 @@ class SATQuestion(BaseModel):
             d["options"] = {k: normalize_text(v, math) for k, v in d["options"].items()}
         if d.get("answer_type") == "grid_in":
             d["options"] = None
+        tv = d.get("taxonomy_version")
+        if isinstance(tv, int) and not isinstance(tv, bool) and tv < 2 and d.get("difficulty_score") is not None:  # old v1 doc (1-10 scale): normalise on load
+            d["difficulty_score"], d["taxonomy_version"] = tx.legacy_score(d["difficulty_score"], d.get("difficulty")), tx.TAXONOMY_VERSION
         if d.get("section") in TUR:
             der = tx.derive(d)
             d["visual_kind"], d["reading_level"] = der["visual_kind"], der["reading_level"]  # always recomputed (text may have been cleaned)

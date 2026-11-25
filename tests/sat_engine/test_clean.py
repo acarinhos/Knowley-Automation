@@ -251,7 +251,7 @@ def _plan_dir(tmp_path, n=3):
 
 def test_save_plan_output_and_read_only(monkeypatch, tmp_path):
     import firebase_admin
-    monkeypatch.setattr(saveplan, "get_db", lambda: FakeDb(0))
+    monkeypatch.setattr(store, "get_db", lambda: FakeDb(0))
     monkeypatch.setattr(firebase_admin, "get_app", lambda *a, **k: SimpleNamespace(project_id="proj-x"))
     monkeypatch.delenv(store.WRITES_ENV, raising=False)
     monkeypatch.setattr(store, "save_questions", lambda *a, **k: pytest.fail("save_plan must not call save_questions"))

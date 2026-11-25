@@ -61,7 +61,7 @@ def test_classify_survives_absurd_values(monkeypatch):
     monkeypatch.setattr(classify.llm, "generate_json", lambda *a, **k: {"items": [junk, junk2, "oops", 5, None, ["q1"]]})
     st = Counter()
     r = classify.classify_questions([rw(), mt()], stats=st, attempts=1)
-    assert r["1"]["difficulty_score"] == 2 and r["2"]["solve_steps"] is None and r["2"]["difficulty_score"] == 9  # band-middle fallbacks
+    assert r["1"]["difficulty_score"] == 2 and r["2"]["solve_steps"] is None and r["2"]["difficulty_score"] == 6  # band-middle fallbacks
     monkeypatch.setattr(classify.llm, "generate_json", lambda *a, **k: {"items": "not a list"})
     assert classify.classify_questions([rw()], stats=st, attempts=1) == {} and st["batch_failed"] == 1  # unusable batch: left for the next run
     monkeypatch.setattr(classify, "_clean", lambda *a: 1 / 0)
@@ -89,6 +89,7 @@ def test_field_docs_filled_by_expected_mapping():
         "generator": "passage stem options options.A options.B options.C options.D correct_answer explanation visual visual.spec",
         "derived": "tur reading_level visual_kind calculator est_time_s taxonomy_version",
         "classifier": "passage_topic passage_genre stem_form distractor_types math_topic context solve_steps difficulty_score tags"}
+    groups["derived"] += " order_in_module"
     want = {k: who for who, ks in groups.items() for k in ks.split()}
     assert {k: v["who"] for k, v in tx.FIELD_DOCS.items()} == want
     d = tx.FIELD_DOCS
@@ -107,25 +108,25 @@ def test_open_ended_fields_are_never_flagged():
 
 
 def test_respread_even_inside_band_and_deterministic():
-    rows = {f"m{i}": dict(difficulty="hard", section="math", difficulty_score=8, solve_steps=1 + i % 5, stem="s" * i) for i in range(30)}
+    rows = {f"m{i}": dict(difficulty="hard", section="math", difficulty_score=6, solve_steps=1 + i % 5, stem="s" * i) for i in range(30)}
     rows.update({f"r{i}": dict(difficulty="easy", section="rw", difficulty_score=1 + i % 3, reading_level=float(i), stem="x") for i in range(30)})  # already even
     ch = classify.respread(rows)
     assert ch == classify.respread(rows) and not any(i.startswith("r") for i in ch)
-    new = Counter(ch.get(i, 8) for i in rows if i.startswith("m"))
-    assert set(new) == {8, 9, 10} and max(new.values()) - min(new.values()) <= 2
-    order = sorted((i for i in rows if i.startswith("m")), key=lambda i: ch.get(i, 8))
+    new = Counter(ch.get(i, 6) for i in rows if i.startswith("m"))
+    assert set(new) == {6, 7} and max(new.values()) - min(new.values()) <= 2
+    order = sorted((i for i in rows if i.startswith("m")), key=lambda i: ch.get(i, 6))
     assert rows[order[0]]["solve_steps"] <= rows[order[-1]]["solve_steps"]  # harder proxy -> higher score
-    assert classify.respread({"a": dict(difficulty="hard", section="math", difficulty_score=8, stem="s")}) == {}
+    assert classify.respread({"a": dict(difficulty="hard", section="math", difficulty_score=6, stem="s")}) == {}
 
 
 def test_backfill_respreads_only_new_clustered_scores(tmp_path):
     db = _DB({f"d{i:02d}": {"section": "math", "difficulty": "hard", "skill": "Linear functions", "stem": "s" * i, "answer_type": "grid_in", "correct_answer": "1"}
               for i in range(20)})
-    db.docs["d00"]["difficulty_score"] = 8  # existing value: never touched
-    fixed = lambda qs, providers=None, stats=None: {q["id"]: {"math_topic": "slope", "context": "pure_math", "solve_steps": 2, "tags": ["x"], "difficulty_score": 8}  # noqa: E731
+    db.docs["d00"]["difficulty_score"] = 6  # existing value: never touched
+    fixed = lambda qs, providers=None, stats=None: {q["id"]: {"math_topic": "slope", "context": "pure_math", "solve_steps": 2, "tags": ["x"], "difficulty_score": 6}  # noqa: E731
                                                     for q in qs}
     r = store.backfill_taxonomy(db=db, classify=fixed, plan_out=tmp_path / "p.json")
-    assert set(r["difficulty_by_band"]["hard"]) == {8, 9, 10} and r["fallbacks"]["difficulty_score:respread"] > 0
+    assert set(r["difficulty_by_band"]["hard"]) == {6, 7} and r["fallbacks"]["difficulty_score:respread"] > 0
     assert "difficulty_score" not in json.loads((tmp_path / "p.json").read_text(encoding="utf-8"))["updates"]["d00"]
 
 
