@@ -18,6 +18,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .. import report as report_mod
+from .. import taxonomy as tx
 from ..progress import Progress
 from ..schema import SATQuestion
 from . import generator, originality, planner, verify
@@ -270,7 +271,16 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
         n = sum(1 for s in slots if s.index in accepted)
         report["sections"][sec] = {"target": len(slots), "accepted": n, "complete": n == len(slots)}
         report["ok"] &= n == len(slots)
-    qs = [accepted[i] for i in sorted(accepted) if plan[i].section in sections]
+    with lock, file_lock(out):  # official ordering: easiest -> hardest inside each (section, module); derived at finalisation, always recomputed
+        sync()
+        pos = tx.assign_order({i: {"section": q.section, "module": q.module, "difficulty": q.difficulty, "difficulty_score": q.difficulty_score}
+                               for i, q in accepted.items()})
+        for i, q in accepted.items():
+            q.order_in_module = pos.get(i)
+        write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
+    qs = sorted((accepted[i] for i in accepted if plan[i].section in sections), key=lambda q: (sections.index(q.section), q.module, q.order_in_module or 0))
+    report["order_in_module"] = {f"{sec}-m{m}": max((q.order_in_module or 0 for q in qs if (q.section, q.module) == (sec, m)), default=0)
+                                 for sec in sections for m in (1, 2)}
     if store is None:
         from .. import store
     report["store"] = store.save_questions(qs, dry_run=dry_run, session_id=sid)

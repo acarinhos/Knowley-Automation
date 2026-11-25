@@ -48,7 +48,7 @@ def test_deficit_selector_balances_the_whole_session():
         if c:
             assert set(c) <= set(topics) and max(c.values()) - min(c.get(t, 0) for t in topics) <= 1, sk
     ctx = Counter(s.target_context for s in math_)
-    assert ctx["pure_math"] / len(math_) <= 0.5 and set(ctx) == set(tx.CONTEXTS) and ctx["pure_math"] > ctx["social_science"]
+    assert 0.6 <= ctx["pure_math"] / len(math_) <= 0.8 and set(ctx) == set(tx.CONTEXTS) and all(v / len(math_) <= 0.2 for k, v in ctx.items() if k != "pure_math")
     for band, (lo, hi) in tx.DIFFICULTY_BANDS.items():
         c = Counter(s.target_difficulty_score for s in p if s.difficulty == band)
         assert set(c) == set(range(lo, hi + 1)) and max(c.values()) - min(c.values()) <= 1, band

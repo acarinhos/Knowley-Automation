@@ -64,13 +64,13 @@ def _has_visual(d):
 
 # balance thresholds (flag when entropy < MIN_ENTROPY or min/max < MIN_RATIO); groups smaller than MIN_SAMPLE are not judged
 MIN_ENTROPY, MIN_RATIO, MIN_SAMPLE = 0.75, 0.2, 8
-TARGETS = {"passage_topic_min_share": 0.20, "stem_form_max_share": 0.30, "math_topic_max_share_in_skill": 0.40, "pure_math_max_share": 0.50}
+TARGETS = {"passage_topic_min_share": 0.20, "stem_form_max_share": 0.30, "math_topic_max_share_in_skill": 0.40, "pure_math_min_share": 0.60, "pure_math_max_share": 0.80, "context_other_max_share": 0.20}
 _SCOPE = {**dict.fromkeys(tx.RW_ONLY, "rw"), **dict.fromkeys(tx.MATH_ONLY, "math"), "reading_level": "rw", "calculator": "math"}
 _ALLOWED = {"passage_topic": tx.PASSAGE_TOPICS, "passage_genre": tx.PASSAGE_GENRES, "stem_form": tx.STEM_FORMS, "distractor_types": tx.DISTRACTOR_TYPES,
             "context": tx.CONTEXTS}
 
 
-_OPEN_ENDED = ("passage_genre", "distractor_types")  # naturally skewed / multi-label: entropy is shown, never judged (tags have no allowed list)
+_OPEN_ENDED = ("passage_genre", "distractor_types", "context")  # context has its own 60-80% / <=20% thresholds below; naturally skewed / multi-label: entropy is shown, never judged (tags have no allowed list)
 
 
 def balance(counts: dict, allowed, judge: bool = True) -> dict:
@@ -120,8 +120,12 @@ def taxonomy_report(docs: list) -> tuple[dict, list]:
             flags.append(f"stem_form {k} above {TARGETS['stem_form_max_share']:.0%} ({v}/{n})")
     ctx = out["context"]["counts"]
     n = sum(ctx.values())
-    if n >= MIN_SAMPLE and ctx.get("pure_math", 0) / n > TARGETS["pure_math_max_share"]:
-        flags.append(f"context pure_math above {TARGETS['pure_math_max_share']:.0%} ({ctx['pure_math']}/{n})")
+    if n >= MIN_SAMPLE:
+        pm = ctx.get("pure_math", 0) / n
+        if not TARGETS["pure_math_min_share"] <= pm <= TARGETS["pure_math_max_share"]:
+            flags.append(f"context pure_math outside {TARGETS['pure_math_min_share']:.0%}-{TARGETS['pure_math_max_share']:.0%} ({ctx.get('pure_math', 0)}/{n})")
+        flags += [f"context {k} above {TARGETS['context_other_max_share']:.0%} ({v}/{n})" for k, v in ctx.items()
+                  if k != "pure_math" and v / n > TARGETS["context_other_max_share"]]
     bs = {}
     for sk, topics in tx.MATH_TOPICS.items():
         c = Counter(x for d in docs if d.get("skill") == sk for x in _vals(d, "math_topic"))
@@ -142,6 +146,13 @@ def taxonomy_report(docs: list) -> tuple[dict, list]:
         out["difficulty_by_module"][str(m)] = {"counts": dict(c), "balance": b}
         if b["flag"]:
             flags.append(f"module {m} difficulty bands unbalanced (entropy {b['entropy']}, min/max {b['min_max']})")
+    out["difficulty_score_by_band"] = {}
+    for band, (lo, hi) in tx.DIFFICULTY_BANDS.items():  # evenness of the 1-7 score inside each band (judged only when the band has several values)
+        c = Counter(d["difficulty_score"] for d in docs if d.get("difficulty") == band and isinstance(d.get("difficulty_score"), int))
+        b = balance(c, range(lo, hi + 1))
+        out["difficulty_score_by_band"][band] = {"counts": dict(sorted(c.items())), "balance": b}
+        if b["flag"]:
+            flags.append(f"difficulty_score [{band}]: unevenly spread over {lo}-{hi} (entropy {b['entropy']}, min/max {b['min_max']})")
     bad = sum(1 for d in docs if isinstance(d.get("difficulty_score"), int) and tx.band_for(d["difficulty_score"]) != d.get("difficulty"))
     if bad:
         flags.append(f"difficulty_score outside the difficulty band: {bad} docs")

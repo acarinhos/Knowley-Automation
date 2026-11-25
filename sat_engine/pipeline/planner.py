@@ -108,8 +108,7 @@ def _pick_blueprint(pool, rng, section, domain, skill, diff, visual):
             return dict(rng.choice(m))
 
 
-CONTEXT_SHARES = {"pure_math": 0.35, "real_life": 0.30, "science": 0.20, "social_science": 0.15}
-PURE_MATH_CAP = 0.50
+CONTEXT_SHARES = tx.CONTEXT_SHARES  # pure_math 70 / science 12 / social_science 9 / real_life 9
 
 
 def counts_from_docs(docs, base: dict | None = None) -> dict:
@@ -165,11 +164,7 @@ def _assign_targets(slots: list[Slot], seed: int, prior: dict | None, skip, limi
         if s.section == "rw":
             s.target_passage_topic = topic.pick({t: 1 for t in tx.PASSAGE_TOPICS})
             continue
-        shares = dict(CONTEXT_SHARES)
-        tot = sum(ctx.n[k] for k in shares) + 1
-        if (ctx.n["pure_math"] + 1) / tot > PURE_MATH_CAP:
-            del shares["pure_math"]
-        s.target_context = ctx.pick(shares)
+        s.target_context = ctx.pick(CONTEXT_SHARES)
         if s.skill in mt:
             s.target_math_topic = mt[s.skill].pick({t: 1 for t in tx.MATH_TOPICS[s.skill]})
 

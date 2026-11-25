@@ -1,0 +1,175 @@
+﻿category,option,applies_to,source,meaning_en,anlam_tr
+domain,Craft and Structure,rw,official,"How words, text structure and multiple texts build meaning","Kelime, metin yapısı ve metinler arası ilişki"
+skill,Cross-Text Connections,rw / Craft and Structure,official,Relate two short texts to each other,İki kısa metin arasındaki ilişkiyi kurma
+skill,Text Structure and Purpose,rw / Craft and Structure,official,Why the author built the text this way / what a part does,Metnin yapısı ve yazarın amacı
+skill,Words in Context,rw / Craft and Structure,official,Pick the word or phrase that fits the context best,Bağlama en uygun kelime/ifadeyi seçme
+domain,Information and Ideas,rw,official,"Understanding, inferring from and using evidence in a text","Metinden bilgi, çıkarım ve kanıt kullanma"
+skill,Central Ideas and Details,rw / Information and Ideas,official,Find the main idea or a supporting detail,Ana fikir veya destekleyici ayrıntıyı bulma
+skill,Command of Evidence,rw / Information and Ideas,official,Choose the evidence (text or data) that supports a claim,Bir iddiayı destekleyen kanıtı (metin/veri) seçme
+skill,Inferences,rw / Information and Ideas,official,Draw the logical conclusion the text supports,Metnin desteklediği mantıksal sonucu çıkarma
+domain,Standard English Conventions,rw,official,"Grammar, punctuation and sentence structure","Dil bilgisi, noktalama ve cümle yapısı"
+skill,Boundaries,rw / Standard English Conventions,official,Punctuation and sentence boundaries,Noktalama ve cümle sınırları
+skill,"Form, Structure, and Sense",rw / Standard English Conventions,official,"Verb forms, agreement, pronouns, modifiers","Fiil biçimi, uyum, zamir, niteleyiciler"
+domain,Expression of Ideas,rw,official,Making writing effective: synthesis and transitions,Yazıyı etkili kılma: sentez ve geçişler
+skill,Rhetorical Synthesis,rw / Expression of Ideas,official,Combine given notes into a sentence that meets a goal,Verilen notları bir amaca uygun cümlede birleştirme
+skill,Transitions,rw / Expression of Ideas,official,Choose the logical connecting word or phrase,Mantıksal bağlaç/geçiş ifadesini seçme
+domain,Algebra,math,official,"Linear equations, functions, systems and inequalities","Doğrusal denklem, fonksiyon, sistem ve eşitsizlikler"
+skill,Linear equations in one variable,math / Algebra,official,Solve and interpret one-variable linear equations,Tek bilinmeyenli doğrusal denklemler
+skill,Linear functions,math / Algebra,official,"Slope, intercept and models given as f(x)","Eğim, kesişim ve f(x) modelleri"
+skill,Linear equations in two variables,math / Algebra,official,"Lines, their equations and meaning","Doğrular, denklemleri ve anlamları"
+skill,Systems of two linear equations in two variables,math / Algebra,official,Solve and analyse two-equation systems,İki denklemli sistemleri çözme/inceleme
+skill,Linear inequalities in one or two variables,math / Algebra,official,Solve and graph linear inequalities,Doğrusal eşitsizlikleri çözme/çizme
+domain,Advanced Math,math,official,"Equivalent expressions, nonlinear equations and functions","Denk ifadeler, doğrusal olmayan denklem ve fonksiyonlar"
+skill,Equivalent expressions,math / Advanced Math,official,Rewrite expressions in equivalent forms,İfadeleri denk biçimlere dönüştürme
+skill,Nonlinear equations in one variable and systems of equations in two variables,math / Advanced Math,official,Quadratic/radical/rational/exponential equations and mixed systems,"İkinci derece, köklü, rasyonel, üstel denklemler ve karma sistemler"
+skill,Nonlinear functions,math / Advanced Math,official,"Quadratic, exponential, polynomial functions and transformations","İkinci derece, üstel, polinom fonksiyonlar ve dönüşümler"
+domain,Problem-Solving and Data Analysis,math,official,"Ratios, percentages, statistics and probability","Oran, yüzde, istatistik ve olasılık"
+skill,"Ratios, rates, proportional relationships, and units",math / Problem-Solving and Data Analysis,official,"Ratios, rates, proportions, unit conversion","Oran, hız, orantı, birim dönüşümü"
+skill,Percentages,math / Problem-Solving and Data Analysis,official,"Percent of, percent change, interest and growth","Yüzde, yüzde değişim, faiz ve büyüme"
+skill,One-variable data: distributions and measures of center and spread,math / Problem-Solving and Data Analysis,official,"Mean, median, spread and distribution shape","Ortalama, ortanca, yayılım ve dağılım şekli"
+skill,Two-variable data: models and scatterplots,math / Problem-Solving and Data Analysis,official,"Scatterplots, lines of best fit and models","Saçılım grafiği, en iyi uyum doğrusu ve modeller"
+skill,Probability and conditional probability,math / Problem-Solving and Data Analysis,official,"Probability of events, tables, compound events","Olay olasılığı, tablolar, bileşik olaylar"
+skill,Inference from sample statistics and margin of error,math / Problem-Solving and Data Analysis,official,"Estimate a population from a sample, margin of error","Örneklemden popülasyon tahmini, hata payı"
+skill,Evaluating statistical claims: observational studies and experiments,math / Problem-Solving and Data Analysis,official,Judge study design and causal claims,Çalışma tasarımı ve nedensellik iddialarını değerlendirme
+domain,Geometry and Trigonometry,math,official,"Area, volume, lines, angles, triangles, trigonometry, circles","Alan, hacim, doğru, açı, üçgen, trigonometri, çember"
+skill,Area and volume,math / Geometry and Trigonometry,official,"Areas, volumes, surface area, scaling","Alan, hacim, yüzey alanı, ölçekleme"
+skill,"Lines, angles, and triangles",math / Geometry and Trigonometry,official,"Angle relations, triangle properties, similarity","Açı ilişkileri, üçgen özellikleri, benzerlik"
+skill,Right triangles and trigonometry,math / Geometry and Trigonometry,official,"Pythagorean theorem, sine/cosine/tangent","Pisagor, sinüs/kosinüs/tanjant"
+skill,Circles,math / Geometry and Trigonometry,official,"Arcs, sectors, circle equations, angles, tangents","Yay, daire dilimi, çember denklemi, açılar, teğet"
+passage_topic,literature,rw,official,"Fiction, poetry or literary prose","Kurgu, şiir veya edebi düzyazı"
+passage_topic,history_social_studies,rw,official,"History, civics, economics, sociology, psychology, geography","Tarih, yurttaşlık, ekonomi, sosyoloji, psikoloji, coğrafya"
+passage_topic,humanities,rw,official,"Arts, music, architecture, philosophy, linguistics","Sanat, müzik, mimari, felsefe, dilbilim"
+passage_topic,science,rw,official,"Natural, physical, life or earth science, technology","Doğa, fizik, yaşam veya yer bilimleri, teknoloji"
+passage_genre,fiction,rw,ours,Story or novel excerpt,Hikâye veya roman parçası
+passage_genre,biography,rw,ours,Account of a real person's life,Gerçek bir kişinin yaşam öyküsü
+passage_genre,essay,rw,ours,Argumentative or reflective essay,Savunmacı veya düşünsel deneme
+passage_genre,research_summary,rw,ours,Summary of a study and its findings,Bir araştırmanın ve bulgularının özeti
+passage_genre,poetry,rw,ours,Poem or verse,Şiir
+passage_genre,speech,rw,ours,Spoken address or lecture,Konuşma veya ders metni
+passage_genre,informational,rw,ours,Neutral explanatory text,Tarafsız açıklayıcı metin
+passage_genre,other,rw,ours,None of the above,Diğerleri
+stem_form,word_meaning,rw: Words in Context,ours,Which word best completes the text,Metni en iyi tamamlayan kelime
+stem_form,main_idea,rw: Central Ideas and Details,ours,What is the main idea,Ana fikir nedir
+stem_form,text_structure,rw: Text Structure and Purpose,ours,Function or structure of the text/part,Metnin/bölümün işlevi veya yapısı
+stem_form,cross_text,rw: Cross-Text Connections,ours,How text 2 responds to text 1,2. metnin 1. metne yaklaşımı
+stem_form,evidence_textual,rw: Command of Evidence,ours,Which quotation supports the claim,Hangi alıntı iddiayı destekler
+stem_form,evidence_quantitative,rw: Command of Evidence,ours,Which data point from the table/graph supports the claim,Tablo/grafikteki hangi veri iddiayı destekler
+stem_form,inference,rw: Inferences,ours,What logically follows from the text,Metinden mantıksal olarak ne çıkar
+stem_form,boundaries,rw: Boundaries,ours,Choose the correctly punctuated version,Doğru noktalanmış seçeneği seç
+stem_form,form_structure_sense,"rw: Form, Structure, and Sense",ours,Choose the grammatically correct form,Dil bilgisi açısından doğru biçimi seç
+stem_form,transition,rw: Transitions,ours,Choose the logical transition,Mantıklı geçiş ifadesini seç
+stem_form,rhetorical_synthesis,rw: Rhetorical Synthesis,ours,Which sentence best uses the notes to reach a goal,Notları amaca uygun kullanan cümle hangisi
+stem_form,other,rw: any skill (fallback),ours,Any other form,Diğer kalıplar
+distractor_types,too_extreme,rw (mcq),ours,Wrong choice goes too far (absolute wording),Aşırı/mutlak ifade nedeniyle yanlış
+distractor_types,out_of_scope,rw (mcq),ours,Not supported by the text,Metinde dayanağı yok
+distractor_types,wrong_inference,rw (mcq),ours,Illogical conclusion from the text,Metinden yanlış çıkarım
+distractor_types,partial_truth,rw (mcq),ours,"Correct in part, wrong overall","Kısmen doğru, bütün olarak yanlış"
+distractor_types,reversed_relation,rw (mcq),ours,Reverses cause/effect or comparison,Neden-sonuç/karşılaştırmayı tersine çevirir
+distractor_types,wrong_register,rw (mcq),ours,Wrong tone or word level,Yanlış üslup/ton
+distractor_types,grammar_violation,rw (mcq),ours,Breaks a grammar or punctuation rule,Dil bilgisi/noktalama kuralını bozar
+distractor_types,other,rw (mcq),ours,Any other flaw,Diğer
+math_topic,solving_equations,math / Linear equations in one variable,ours,Solve for the unknown,Bilinmeyeni bulma
+math_topic,no_or_infinite_solutions,math / Linear equations in one variable,ours,When an equation has no / infinitely many solutions,Çözümsüz / sonsuz çözümlü denklem
+math_topic,word_problems,math / Linear equations in one variable,ours,Set up and solve from a story,Hikâyeden denklem kurup çözme
+math_topic,literal_equations,math / Linear equations in one variable,ours,Solve for one letter in a formula,Formülde bir harfi çekme
+math_topic,slope,math / Linear functions,ours,Slope / rate of change,Eğim / değişim hızı
+math_topic,intercepts,math / Linear functions,ours,x- and y-intercepts,Eksenleri kesim noktaları
+math_topic,linear_models,math / Linear functions,ours,Interpret a linear model,Doğrusal modeli yorumlama
+math_topic,function_evaluation,math / Linear functions,ours,Evaluate or compose f(x),f(x) değeri hesaplama
+math_topic,line_equations,math / Linear equations in two variables,ours,Write the equation of a line,Doğru denklemi yazma
+math_topic,interpreting_lines,math / Linear equations in two variables,ours,Meaning of line features in context,Doğrunun bağlamdaki anlamı
+math_topic,parallel_perpendicular,math / Linear equations in two variables,ours,Parallel / perpendicular lines,Paralel / dik doğrular
+math_topic,word_problems,math / Linear equations in two variables,ours,Set up and solve from a story,Hikâyeden denklem kurup çözme
+math_topic,solving_systems,math / Systems of two linear equations in two variables,ours,Find the solution of a system,Sistemin çözümünü bulma
+math_topic,number_of_solutions,math / Systems of two linear equations in two variables,ours,How many solutions a system has,Sistemin çözüm sayısı
+math_topic,system_word_problems,math / Systems of two linear equations in two variables,ours,System from a story,Hikâyeden sistem kurma
+math_topic,system_parameters,math / Systems of two linear equations in two variables,ours,Find a parameter for a given outcome,İstenen sonuç için parametre bulma
+math_topic,one_variable,math / Linear inequalities in one or two variables,ours,One-variable inequality,Tek değişkenli eşitsizlik
+math_topic,two_variable_regions,math / Linear inequalities in one or two variables,ours,Solution region of a two-variable inequality,İki değişkenli eşitsizlik bölgesi
+math_topic,inequality_word_problems,math / Linear inequalities in one or two variables,ours,Inequality from a story,Hikâyeden eşitsizlik
+math_topic,factoring,math / Equivalent expressions,ours,Factor an expression,Çarpanlara ayırma
+math_topic,expanding_simplifying,math / Equivalent expressions,ours,Expand and simplify,Açma ve sadeleştirme
+math_topic,exponents_radicals,math / Equivalent expressions,ours,Exponent and radical rules,Üs ve kök kuralları
+math_topic,rational_expressions,math / Equivalent expressions,ours,Simplify/combine rational expressions,Rasyonel ifadeleri sadeleştirme
+math_topic,quadratics,math / Nonlinear equations in one variable and systems of equations in two variables,ours,Solve quadratic equations,İkinci derece denklemleri çözme
+math_topic,radical_rational_equations,math / Nonlinear equations in one variable and systems of equations in two variables,ours,Radical or rational equations,Köklü veya rasyonel denklemler
+math_topic,line_parabola_systems,math / Nonlinear equations in one variable and systems of equations in two variables,ours,Line-and-parabola system,Doğru-parabol sistemi
+math_topic,exponential_equations,math / Nonlinear equations in one variable and systems of equations in two variables,ours,Solve exponential equations,Üstel denklemleri çözme
+math_topic,quadratic_functions,math / Nonlinear functions,ours,"Vertex, roots, forms of a quadratic",Parabolün tepe/kökleri/biçimleri
+math_topic,exponential_functions,math / Nonlinear functions,ours,Growth/decay functions,Büyüme/azalma fonksiyonları
+math_topic,polynomial_functions,math / Nonlinear functions,ours,Zeros and factors of polynomials,Polinom kökleri ve çarpanları
+math_topic,function_transformations,math / Nonlinear functions,ours,"Shifts, stretches, reflections","Öteleme, esnetme, yansıma"
+math_topic,unit_conversion,"math / Ratios, rates, proportional relationships, and units",ours,Convert units,Birim dönüştürme
+math_topic,rates,"math / Ratios, rates, proportional relationships, and units",ours,Rates such as speed or price per unit,Hız/birim fiyat gibi oranlar
+math_topic,proportions,"math / Ratios, rates, proportional relationships, and units",ours,Proportional reasoning,Orantısal düşünme
+math_topic,ratio_word_problems,"math / Ratios, rates, proportional relationships, and units",ours,Ratios in stories,Hikâyelerde oran
+math_topic,percent_change,math / Percentages,ours,Percent increase/decrease,Yüzde artış/azalış
+math_topic,percent_of,math / Percentages,ours,Find a percent or the whole,Yüzde veya bütünü bulma
+math_topic,interest_growth,math / Percentages,ours,Simple/compound interest and growth,Basit/bileşik faiz ve büyüme
+math_topic,percent_tables,math / Percentages,ours,Percentages from a table,Tablodan yüzde
+math_topic,mean_median,math / One-variable data: distributions and measures of center and spread,ours,"Mean, median, mode","Ortalama, ortanca, tepe değer"
+math_topic,spread,math / One-variable data: distributions and measures of center and spread,ours,"Range, standard deviation, IQR","Açıklık, standart sapma, çeyrekler açıklığı"
+math_topic,distribution_shape,math / One-variable data: distributions and measures of center and spread,ours,Skew and shape of a distribution,Dağılımın çarpıklığı/şekli
+math_topic,data_changes,math / One-variable data: distributions and measures of center and spread,ours,Effect of changing the data,Veri değişince istatistiğin değişimi
+math_topic,line_of_best_fit,math / Two-variable data: models and scatterplots,ours,Line of best fit,En iyi uyum doğrusu
+math_topic,scatterplot_interpretation,math / Two-variable data: models and scatterplots,ours,Read a scatterplot,Saçılım grafiğini okuma
+math_topic,model_prediction,math / Two-variable data: models and scatterplots,ours,Predict with a model,Modelle tahmin
+math_topic,model_choice,math / Two-variable data: models and scatterplots,ours,Choose linear/quadratic/exponential model,Uygun modeli seçme
+math_topic,simple_probability,math / Probability and conditional probability,ours,Probability of one event,Tek olay olasılığı
+math_topic,conditional_table,math / Probability and conditional probability,ours,Conditional probability from a table,Tablodan koşullu olasılık
+math_topic,compound_events,math / Probability and conditional probability,ours,Several events together,Birleşik olaylar
+math_topic,sample_estimates,math / Inference from sample statistics and margin of error,ours,Estimate a population value,Popülasyon değeri tahmini
+math_topic,margin_of_error,math / Inference from sample statistics and margin of error,ours,Use the margin of error,Hata payını kullanma
+math_topic,population_generalization,math / Inference from sample statistics and margin of error,ours,Who a conclusion applies to,Sonucun kime genellenebileceği
+math_topic,study_design,math / Evaluating statistical claims: observational studies and experiments,ours,Judge a study's design,Çalışma tasarımını değerlendirme
+math_topic,causation_vs_association,math / Evaluating statistical claims: observational studies and experiments,ours,Cause versus correlation,Nedensellik / ilişki ayrımı
+math_topic,random_sampling_assignment,math / Evaluating statistical claims: observational studies and experiments,ours,Random sampling vs random assignment,Rastgele örnekleme / atama
+math_topic,area,math / Area and volume,ours,Area of plane figures,Düzlemsel şekillerin alanı
+math_topic,volume,math / Area and volume,ours,Volume of solids,Katı cisimlerin hacmi
+math_topic,surface_area_composite,math / Area and volume,ours,Surface area / composite solids,Yüzey alanı / bileşik cisimler
+math_topic,scale_similarity,math / Area and volume,ours,"Scaling lengths, areas, volumes",Uzunluk/alan/hacim ölçekleme
+math_topic,angle_relationships,"math / Lines, angles, and triangles",ours,Angles at lines and points,Doğru ve noktada açılar
+math_topic,triangle_properties,"math / Lines, angles, and triangles",ours,"Angle sum, inequality, isosceles","Açı toplamı, eşitsizlik, ikizkenar"
+math_topic,similarity_congruence,"math / Lines, angles, and triangles",ours,Similar and congruent triangles,Benzer ve eş üçgenler
+math_topic,parallel_lines,"math / Lines, angles, and triangles",ours,Parallel lines cut by a transversal,Kesenli paralel doğrular
+math_topic,pythagorean,math / Right triangles and trigonometry,ours,Pythagorean theorem,Pisagor teoremi
+math_topic,trig_ratios,math / Right triangles and trigonometry,ours,"Sine, cosine, tangent","Sinüs, kosinüs, tanjant"
+math_topic,special_right_triangles,math / Right triangles and trigonometry,ours,30-60-90 and 45-45-90,30-60-90 ve 45-45-90 üçgenleri
+math_topic,similar_right_triangles,math / Right triangles and trigonometry,ours,Similar right triangles,Benzer dik üçgenler
+math_topic,arcs_sectors,math / Circles,ours,Arc length and sector area,Yay uzunluğu ve daire dilimi alanı
+math_topic,circle_equations,math / Circles,ours,Equation of a circle,Çember denklemi
+math_topic,central_inscribed_angles,math / Circles,ours,Central and inscribed angles,Merkez ve çevre açılar
+math_topic,tangents_chords,math / Circles,ours,Tangents and chords,Teğet ve kirişler
+context,pure_math,math,ours,"No story: abstract numbers, equations, figures (target share 70%)","Hikâyesiz, soyut matematik"
+context,science,math,ours,Set in a science scenario (target share 12%),Bilim senaryosu içinde
+context,social_science,math,ours,Set in a social-studies scenario (target share 9%),Sosyal bilimler senaryosu içinde
+context,real_life,math,ours,Set in a real-world scenario (target share 9%),Gerçek hayat senaryosu içinde
+solve_steps,1,math,ours,About 1 step(s) to solve,Çözüm için yaklaşık 1 adım
+solve_steps,2,math,ours,About 2 step(s) to solve,Çözüm için yaklaşık 2 adım
+solve_steps,3,math,ours,About 3 step(s) to solve,Çözüm için yaklaşık 3 adım
+solve_steps,4,math,ours,About 4 step(s) to solve,Çözüm için yaklaşık 4 adım
+solve_steps,5,math,ours,About 5 step(s) to solve,Çözüm için yaklaşık 5 adım
+solve_steps,6,math,ours,About 6 step(s) to solve,Çözüm için yaklaşık 6 adım
+solve_steps,7,math,ours,About 7 step(s) to solve,Çözüm için yaklaşık 7 adım
+solve_steps,8,math,ours,About 8 step(s) to solve,Çözüm için yaklaşık 8 adım
+visual_kind,none,math (figure),ours,No figure,Şekil yok
+visual_kind,function_graph,math (figure),ours,Graph of a function,Fonksiyon grafiği
+visual_kind,scatter_with_line,math (figure),ours,Scatterplot with a fitted line,Doğru uydurulmuş saçılım grafiği
+visual_kind,bar_chart,math (figure),ours,Bar chart,Sütun grafiği
+visual_kind,histogram,math (figure),ours,Histogram,Histogram
+visual_kind,dot_plot,math (figure),ours,Dot plot,Nokta grafiği
+visual_kind,table,math (figure),ours,Data table,Veri tablosu
+visual_kind,number_line,math (figure),ours,Number line,Sayı doğrusu
+visual_kind,coordinate_lines,math (figure),ours,Lines on the coordinate plane,Koordinat düzleminde doğrular
+visual_kind,geometry,math (figure),ours,"Geometric figure (triangle, polygon, solid...)","Geometrik şekil (üçgen, çokgen, katı...)"
+visual_kind,circle_sector,math (figure),ours,Circle with a sector/arc,Daire dilimi/yay içeren çember
+difficulty,easy,both,official,Official Easy: score-report levels 1-3,Resmi Kolay: skor raporu 1-3
+difficulty,medium,both,official,Official Medium: levels 4-5,Resmi Orta: 4-5
+difficulty,hard,both,official,Official Hard: levels 6-7,Resmi Zor: 6-7
+difficulty_score,1,both,official-scale,Official score-report level 1 (easy),Resmi skor raporu seviyesi 1 (easy)
+difficulty_score,2,both,official-scale,Official score-report level 2 (easy),Resmi skor raporu seviyesi 2 (easy)
+difficulty_score,3,both,official-scale,Official score-report level 3 (easy),Resmi skor raporu seviyesi 3 (easy)
+difficulty_score,4,both,official-scale,Official score-report level 4 (medium),Resmi skor raporu seviyesi 4 (medium)
+difficulty_score,5,both,official-scale,Official score-report level 5 (medium),Resmi skor raporu seviyesi 5 (medium)
+difficulty_score,6,both,official-scale,Official score-report level 6 (hard),Resmi skor raporu seviyesi 6 (hard)
+difficulty_score,7,both,official-scale,Official score-report level 7 (hard),Resmi skor raporu seviyesi 7 (hard)

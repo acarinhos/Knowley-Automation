@@ -17,11 +17,11 @@ from .planner import TOPICS
 SKILL_STEM_FORMS = tx.SKILL_STEM_FORMS
 TOPIC_HELP = {"literature": "fiction, poetry or literary prose", "history_social_studies": "history, civics, economics, sociology, psychology, geography",
               "humanities": "arts, music, architecture, philosophy, linguistics, cultural criticism", "science": "natural, physical, life or earth science, technology"}
-CONTEXT_HELP = {"pure_math": "abstract, no story", "science": "a science/engineering scenario", "social_science": "a survey, population, economics or social-study scenario",
-                "real_life": "an everyday scenario (money, travel, sports, cooking, work)"}
+CONTEXT_HELP = {"pure_math": "abstract, no story", "science": "a science scenario", "social_science": "a social-studies scenario (survey, population, economics, history, civics)",
+                "real_life": "a real-world scenario (money, travel, sports, cooking, work)"}
 
 SYSTEM = ("You are a veteran College Board Digital SAT item writer. You write ORIGINAL practice questions in the exact "
-          "style of the official Digital SAT. Use fresh topics and fresh numbers; never reproduce or paraphrase real exam "
+          "style of the official Digital SAT. Use fresh topics and fresh numbers; every question must be ORIGINAL: never copy, reproduce or paraphrase real exam "
           "text. Exactly one option is correct and every other option is demonstrably wrong. Reply with a single JSON "
           "object only (no markdown, no prose).")
 
@@ -194,7 +194,7 @@ def build_prompt(slot) -> str:
         "explanation": "string"}
     lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
     shape["tags"] = f"list of 1-{tx.MAX_TAGS} short lowercase snake_case English keywords"
-    shape["difficulty_score"] = f"integer {lo}-{hi}" + (f" (aim for {slot.target_difficulty_score})" if slot.target_difficulty_score else "")
+    shape["difficulty_score"] = f"integer {lo}-{hi}" + (f" (aim for {slot.target_difficulty_score}; official 1-7 scale: easy 1-3, medium 4-5, hard 6-7)" if slot.target_difficulty_score else "")
     if rw:
         shape["passage_topic"] = " | ".join(tx.PASSAGE_TOPICS)
         shape["passage_genre"] = " | ".join(tx.PASSAGE_GENRES)
@@ -301,7 +301,7 @@ def meta_fields(slot, d: dict) -> dict:
     tags = [re.sub(r"[^a-z0-9]+", "_", str(x).strip().lower()).strip("_")[:40] for x in tags] if isinstance(tags, list) else []
     out["tags"] = list(dict.fromkeys(t for t in tags if t))[:tx.MAX_TAGS] or None
     lo, hi = tx.DIFFICULTY_BANDS[slot.difficulty]
-    out["difficulty_score"] = min(hi, max(lo, _int_in(d, "difficulty_score", 1, 10)))  # a score outside the band is clamped, not rejected
+    out["difficulty_score"] = min(hi, max(lo, _int_in(d, "difficulty_score", 1, 10)))  # tolerant parse (a model may still emit the old 1-10 scale); outside the band is clamped, not rejected
     return out
 
 

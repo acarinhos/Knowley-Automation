@@ -26,13 +26,18 @@ def mt(**kw):
 
 def test_derived_autofill_and_old_doc_loads():
     q = rw()
-    assert (q.est_time_s, q.taxonomy_version, q.visual_kind, q.tur) == (60, 1, "none", "eng")
+    assert (q.est_time_s, q.taxonomy_version, q.visual_kind, q.tur) == (60, 2, "none", "eng")
     assert q.reading_level is not None and q.calculator is None and q.passage_topic is None
     m = mt(visual={"spec": {"kind": "geometry", "shape": "triangle"}, "svg": "<svg/>"})
     assert (m.visual_kind, m.calculator, m.reading_level) == ("geometry", True, None)
     assert rw(passage=None).reading_level is None
     old = {k: v for k, v in q.model_dump().items() if k not in tx.NEW_FIELDS}
     assert SATQuestion.model_validate(old).est_time_s == 60
+    v1 = {**q.model_dump(), "taxonomy_version": 1, "difficulty": "hard", "difficulty_score": 10}  # old 1-10 doc still loads, normalised to the 1-7 scale
+    n = SATQuestion.model_validate(v1)
+    assert (n.difficulty_score, n.taxonomy_version) == (7, 2)
+    assert [SATQuestion.model_validate({**v1, "difficulty": b, "difficulty_score": x}).difficulty_score for b, x in
+            (("easy", 2), ("medium", 4), ("medium", 7), ("hard", 8))] == [2, 4, 5, 6]
 
 
 def test_doc_id_unchanged_by_new_fields():
@@ -42,21 +47,21 @@ def test_doc_id_unchanged_by_new_fields():
 
 def test_validators():
     assert rw(passage_topic="science", stem_form="inference", distractor_types=["too_extreme", "other"]).passage_topic == "science"
-    assert mt(math_topic="slope", context="real_life", solve_steps=3, difficulty_score=9).math_topic == "slope"
+    assert mt(math_topic="slope", context="real_life", solve_steps=3, difficulty_score=7).math_topic == "slope"
     for bad in (dict(passage_topic="cooking"), dict(est_time_s=0), dict(est_time_s=601), dict(est_time_s="x"), dict(tags=list("abcdefg")),
                 dict(tags=["Bad Tag"]), dict(difficulty_score=4), dict(difficulty_score=11),
                 dict(math_topic="slope"), dict(context="real_life"), dict(solve_steps=2)):  # last 3: math fields on rw
         with pytest.raises(ValidationError):
             rw(**bad)
     for bad in (dict(passage_topic="science"), dict(stem_form="inference"), dict(distractor_types=["other"]), dict(math_topic="nope"),
-                dict(solve_steps=9), dict(difficulty_score=7)):
+                dict(solve_steps=9), dict(difficulty_score=3)):
         with pytest.raises(ValidationError):
             mt(**bad)
     assert rw(est_time_s=600).est_time_s == 600
 
 
 def test_difficulty_bands():
-    for d, ok, bad in (("easy", 3, 4), ("medium", 4, 8), ("hard", 8, 7)):
+    for d, ok, bad in (("easy", 3, 4), ("medium", 4, 6), ("hard", 6, 5)):
         assert rw(difficulty=d, difficulty_score=ok).difficulty_score == ok
         with pytest.raises(ValidationError):
             rw(difficulty=d, difficulty_score=bad)
@@ -109,7 +114,7 @@ def test_classify_repairs_and_falls_back(monkeypatch):
     assert r["1"] == {"passage_topic": "science", "passage_genre": "other", "stem_form": "word_meaning", "distractor_types": ["too_extreme", "other"],
                       "tags": ["sea_voyage", "calm"], "difficulty_score": 3}  # easy band: 9 clamped to 3
     assert r["2"]["math_topic"] == "slope" and r["2"]["context"] is None and r["2"]["solve_steps"] == 8 and r["2"]["tags"] is None
-    assert r["2"]["difficulty_score"] == 8 and "rw" not in json.dumps(r["2"]) and "passage_topic" not in r["2"]
+    assert r["2"]["difficulty_score"] == 6 and "rw" not in json.dumps(r["2"]) and "passage_topic" not in r["2"]
     assert st["passage_genre:fallback"] == 1 and st["difficulty_score:clamped"] == 2 and len(calls) == 1
     assert "q1" in calls[0] and "easy 1-3" in calls[0]
     for k, v in {**r["1"], **r["2"]}.items():
@@ -180,7 +185,7 @@ def _fdb():
 
 def _cls(qs, providers=None, stats=None):
     return {q["id"]: ({"passage_topic": "science", "stem_form": "inference", "tags": ["x"], "difficulty_score": 2} if q["section"] == "rw"
-                      else {"math_topic": "slope", "context": "pure_math", "solve_steps": 2, "tags": ["y"], "difficulty_score": 9}) for q in qs}
+                      else {"math_topic": "slope", "context": "pure_math", "solve_steps": 2, "tags": ["y"], "difficulty_score": 7}) for q in qs}
 
 
 def test_backfill_dry_run_writes_nothing(monkeypatch, tmp_path):
@@ -203,7 +208,7 @@ def test_backfill_gate_and_only_new_keys_and_idempotent(monkeypatch, tmp_path):
     assert r["updated"] == 2 and db.commits == 1
     assert set(db.docs["a"]) - {"section", "difficulty", "skill", "stem", "passage", "options", "answer_type", "correct_answer", "weird_unknown"} <= set(tx.NEW_FIELDS)
     assert db.docs["a"]["weird_unknown"] == 1 and db.docs["a"]["stem"] == "s" and db.docs["c"] == {"stem": "no section"}
-    assert db.docs["a"]["stem_form"] == "word_meaning" and db.docs["b"]["difficulty_score"] == 9
+    assert db.docs["a"]["stem_form"] == "word_meaning" and db.docs["b"]["difficulty_score"] == 7
     r2 = store.backfill_taxonomy(dry_run=False, db=db, **kw)
     assert r2["to_update"] == 0 and r2["updated"] == 0 and db.commits == 1
 
@@ -230,7 +235,7 @@ def test_report_distributions_and_flags():
     t = r["taxonomy"]
     assert t["passage_topic"]["counts"] == {"science": 10} and t["passage_topic"]["missing"] == 1 and t["math_topic"]["applies"] == 10
     fl = "\n".join(r["balance_flags"])
-    for needle in ("passage_topic literature below", "stem_form inference above", "context pure_math above", "math_topic slope above", "outside the difficulty band",
+    for needle in ("passage_topic literature below", "stem_form inference above", "context pure_math outside", "math_topic slope above", "outside the difficulty band",
                    "module 1 difficulty bands unbalanced"):
         assert needle in fl, needle
     assert t["passage_topic"]["balance"]["flag"] and "DENGE UYARILARI" in report.format_text(r)
