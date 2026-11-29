@@ -112,7 +112,7 @@ def test_validators_reject(make, extra):
 
 def test_field_docs_and_options_doc_cover_vocab():
     assert set(tx.REMEDIATION_FIELDS) <= set(tx.FIELD_DOCS) and set(tx.REMEDIATION_FIELDS) <= set(tx.NEW_FIELDS)
-    assert all(tx.FIELD_DOCS[k]["who"] == "generator" and tx.FIELD_DOCS[k]["official"] == "ours" and "backfill" in tx.FIELD_DOCS[k]["purpose"] for k in tx.REMEDIATION_FIELDS)
+    assert all(tx.FIELD_DOCS[k]["who"] == "remediator" and tx.FIELD_DOCS[k]["official"] == "ours" and "backfill" in tx.FIELD_DOCS[k]["purpose"] for k in tx.REMEDIATION_FIELDS)
     got = {(r[0], r[1]) for r in optionsdoc.rows()}
     assert {("mistake_type", v.id) for vs in rm.MISTAKE_TYPES.values() for v in vs} <= got
     assert {("rw_technique", v.id) for vs in rm.RW_TECHNIQUES.values() for v in vs} <= got

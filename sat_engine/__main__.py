@@ -32,9 +32,11 @@ def main(argv=None) -> int:
     ap.add_argument("--report", action="store_true", help="read-only Firestore report of the SAT collection (counts, breakdowns); add --json for JSON")
     ap.add_argument("--backfill-tur", action="store_true", help="set missing/wrong `tur` on existing Firestore docs (dry run unless --save + env flag)")
     ap.add_argument("--backfill-taxonomy", action="store_true", help="add the new metadata keys to existing Firestore docs (dry run unless --save + env flag; honours --limit/--ids/--plan-out)")
-    ap.add_argument("--ids", help="with --backfill-taxonomy: comma list of document ids")
-    ap.add_argument("--plan-out", help="with --backfill-taxonomy: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
-    ap.add_argument("--plan-in", help="with --backfill-taxonomy: apply this reviewed plan file exactly (no LLM; still dry run unless --save + env flag)")
+    ap.add_argument("--ids", help="with --backfill-taxonomy/--backfill-remediation: comma list of document ids")
+    ap.add_argument("--plan-out", help="with --backfill-taxonomy/--backfill-remediation: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
+    ap.add_argument("--plan-in", help="with --backfill-taxonomy/--backfill-remediation: apply this reviewed plan file exactly (no LLM; still dry run unless --save + env flag)")
+    ap.add_argument("--backfill-remediation", action="store_true", help="add gap_subskills/option_diagnostics/remediation/explanation_v2 to existing docs: LLM plan (read-only, --limit/--ids/--plan-out) or `--plan-in PATH [--save]` (no LLM; writes need the env flag)")
+    ap.add_argument("--remediation", action=argparse.BooleanOptionalAction, default=True, help="generation: one extra LLM pass per accepted question producing the remediation fields (never blocks acceptance)")
     ap.add_argument("--migrate-taxonomy-v2", action="store_true", help="migrate old docs to taxonomy v2 (1-7 difficulty_score, order_in_module): plan only unless --plan-in PATH --save + env flag")
     ap.add_argument("--options-doc", action="store_true", help="write sat_engine/docs/SAT_CATEGORY_OPTIONS.md/.csv (every category and its allowed options) and exit")
     ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
@@ -111,6 +113,30 @@ def _dispatch(a, ap, providers) -> int:
         except Exception as e:  # noqa: BLE001
             print(f"migrate-taxonomy-v2 failed/refused: {type(e).__name__}: {str(e)[:200]}")
             return 1
+        return 0
+    if a.backfill_remediation:  # update-only, add-only; never reaches run_session
+        from .remedy_backfill import apply_remediation_plan, backfill_remediation
+        try:
+            if a.plan_in:
+                r = apply_remediation_plan(a.plan_in, dry_run=not a.save)
+                print(f"backfill-remediation --plan-in ({'DRY RUN' if r['dry_run'] else 'WRITE'}): plandaki doc {r['plan_docs']}, yazilacak doc {r['to_update']}, yok {r['missing']}, "
+                      f"gecersiz {r['invalid']}, degismeyen {r['unchanged']}, yazilan {r['updated']}, basarisiz {r['failed']}\nkeys: {r['keys']}")
+                for x in r["invalid_docs"][:10]:
+                    print(f"  invalid {x['id']}: {x['reason']}")
+                return 0
+            if a.save:
+                print("backfill-remediation: generation never writes; review the plan, then run with --plan-in PLAN --save")
+                return 1
+            r = backfill_remediation(limit=a.limit, ids=a.ids.split(",") if a.ids else None, plan_out=a.plan_out, providers=providers, workers=min(a.workers, 6),
+                                     progress=lambda m: print(m, flush=True))
+        except Exception as e:  # noqa: BLE001
+            print(f"backfill-remediation failed/refused: {type(e).__name__}: {str(e)[:200]}")
+            return 1
+        print(f"backfill-remediation (PLAN ONLY, nothing written): total {r['total']}, needed {r['needed']}, planned {r['to_update']}, failed {r['failed']}, "
+              f"consistency-check rejections {r['check_failed']}\ncoverage before: {r['coverage_before']}\ncoverage after: {r['coverage_after']}\nper field: {r['per_field']}\n"
+              f"mistake types: {r['mistake_types']}\ngap subskills: {r['gap_subskills']}\nplan: {r['plan_file']}")
+        for x in r["failures"][:15]:
+            print(f"  failed {x['id']}: {x['reason'][:160]}")
         return 0
     if a.backfill_taxonomy:  # only adds the new metadata keys; never reaches run_session
         from .store import apply_taxonomy_plan, backfill_taxonomy
@@ -191,13 +217,15 @@ def _dispatch(a, ap, providers) -> int:
     prog = Progress(OUTPUT_DIR / "progress.json", echo=True, heartbeat=30)
     existing = existing_counts() if a.balance_with_existing else None
     r = run_session(("rw", "math") if a.section == "both" else (a.section,), a.seed, a.limit, dry_run=not a.save, providers=providers,
-                    workers=a.workers, progress=prog, existing_counts=existing)
+                    workers=a.workers, progress=prog, existing_counts=existing, remediation=a.remediation)
     for sec, v in r["sections"].items():
         print(f"{sec}: {v['accepted']}/{v['target']} accepted{'' if v['complete'] else ' (INCOMPLETE)'}")
     for f in r["failures"]:
         print(f"failed slot {f['slot']} ({f['skill']}): {f['reason']}")
     for why, n in r.get("rejections", {}).items():
         print(f"rejected x{n}: {why}")
+    if a.remediation and "remediation" in r:
+        print(f"remediation: ok {r['remediation']['ok']}, failed {r['remediation']['failed']}, already had {r['remediation']['skipped']}")
     if "balance" in r:
         print(format_balance(r["balance"], r["balance_flags"]))
     if a.save and (a.limit or r.get("resumed")):  # limitation: save_questions skips existing docs and cannot read their numbers

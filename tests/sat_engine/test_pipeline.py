@@ -98,7 +98,7 @@ def test_visual_path_renders_and_checks_facts(monkeypatch):
 def test_session_dry_run_and_resume(monkeypatch, tmp_path):
     monkeypatch.setattr(llm, "generate_json", fake_llm())
     st = FakeStore()
-    kw = dict(seed=3, limit=2, output_dir=tmp_path, blueprints=[], store=st, checker=OriginalityChecker(refs=[]))
+    kw = dict(seed=3, limit=2, output_dir=tmp_path, blueprints=[], store=st, checker=OriginalityChecker(refs=[]), remediation=False)
     r = session.run_session(dry_run=True, **kw)
     assert r["ok"] and st.calls == [(4, True)]
     assert r["sections"]["rw"]["accepted"] == 2 and r["sections"]["math"]["accepted"] == 2
