@@ -1,0 +1,50 @@
+"""Independent solver check. verify() returns (ok, reason)."""
+from __future__ import annotations
+
+from .. import llm
+
+SYSTEM = "You are an expert AP teacher. Solve the question from scratch, without assuming any answer. Reply with JSON only."
+
+
+def judge_providers(q, providers=None):
+    """Preference order only; the HARD generator exclusion is `exclusions(q)` passed to llm."""
+    base = list(providers or llm.default_order())
+    others = [p for p in base if p != q.meta.provider]
+    return others + [p for p in base if p == q.meta.provider] if others else base
+
+
+def exclusions(q) -> list[str]:
+    return [q.meta.provider] if q.meta.provider else []
+
+
+def key_dominates(options, key, ratio=1.25, min_gap=5) -> bool:
+    """True when the key is the strictly longest option by > `ratio` (and >= min_gap chars): a giveaway."""
+    if not options or key not in options:
+        return False
+    k = len(options[key].strip())
+    m = max(len(v.strip()) for a, v in options.items() if a != key)
+    return k > ratio * m and k - m >= min_gap
+
+
+def _body(q) -> str:
+    s = f"Course: {q.course}\n" + (f"Stimulus ({q.stimulus_type}): {q.stimulus}\n" if q.stimulus else "") + f"Question: {q.stem}\n"
+    return s + "".join(f"{k}. {v}\n" for k, v in q.options.items())
+
+
+def verify(q, providers=None) -> tuple[bool, str]:
+    try:  # schema re-validation
+        type(q).model_validate(q.model_dump())
+    except ValueError as e:
+        return False, f"schema: {str(e)[:100]}"
+    if key_dominates(q.options, q.correct_answer):  # cheap check before any LLM call
+        return False, "key is the longest option by >25%: make every distractor as long, specific and detailed as the key"
+    j = llm.generate_json(_body(q) + 'Evaluate EACH option independently: is it a correct answer on its own? '
+                          'JSON: {"options": {"A": {"correct": true, "reason": "..."}, "B": {...}, "C": {...}, "D": {...}}}',
+                          system=SYSTEM, providers=judge_providers(q, providers), exclude=exclusions(q))
+    ev = {str(k).strip().upper(): v for k, v in (j.get("options") if isinstance(j.get("options"), dict) else {}).items() if isinstance(v, dict)}
+    if sorted(ev) != ["A", "B", "C", "D"]:
+        return False, "judge did not evaluate every option"
+    ok = [k for k, v in ev.items() if str(v.get("correct")).strip().lower() in ("true", "yes")]
+    if ok != [q.correct_answer]:
+        return False, "solver disagrees with key" if len(ok) == 1 else "not exactly one correct option"
+    return True, ""
