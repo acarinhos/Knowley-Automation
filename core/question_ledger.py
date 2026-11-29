@@ -3,6 +3,9 @@
 Fingerprint = normalized source-language question + correct answer text. Similarity = token-set Jaccard, guarded by
 the question's number/operator signature (12+7 vs 12-7 vs 13+7 are never "similar") and answer-token overlap.
 Thresholds: MCQ 0.8; true/false, fill-blank and numeric questions 0.9 (short statements / one-word swaps are distinct).
+Same-answer rules (Y2): same correct answer + question content-token Jaccard > DEDUP_SAME_ANSWER_THRESHOLD
+(default 0.6, strict: a one-token swap such as "world"/"Europe" scores exactly 0.6 and stays distinct) is a duplicate; and at most
+DEDUP_MAX_SAME_ANSWER (default 6, 0 = off; numeric answers exempt) entries may share one correct answer within a (category, subcategory).
 Index = token -> entry postings (rare tokens only), so a check is ~ms at 20k entries.
 Persistence = append-only JSONL (local only; Firestore is read, never written here).
 """
@@ -23,13 +26,19 @@ logger = logging.getLogger("QuestionLedger")
 DEFAULT_THRESHOLD = 0.8
 DEFAULT_STRICT_THRESHOLD = 0.9
 DEFAULT_SYNC_TIMEOUT_S = 60.0
+DEFAULT_SAME_ANSWER_THRESHOLD = 0.6
+DEFAULT_MAX_SAME_ANSWER = 6
+DEFAULT_REREAD_S = 30.0
+_QSTOP = frozenset("which what who whom whose where when how is are was were the a an of in to by for and as on at from "
+                   "with that this it its be known did does do called name".split())
 RESYNC_INTERVAL_S = 60.0
 MCQ, TRUE_FALSE, FILL_BLANK = "multiple_choice", "true_false", "fill_blank"
 STRICT_TYPES = (TRUE_FALSE, FILL_BLANK)
 QTYPE_BY_COLLECTION = {"tfquestions": TRUE_FALSE, "fsquestions": FILL_BLANK}
 DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "question_ledger.jsonl")
 SCAN_COLLECTIONS = ("questions", "tfquestions", "fsquestions")
-_SELECT = ["translations.en.question", "translations.en.options", "correct_answer", "correct_option", "question_type", "created_at"]
+_SELECT = ["translations.en.question", "translations.en.options", "correct_answer", "correct_option", "question_type", "created_at",
+           "categories", "sub_categories"]
 _TOKEN_RE = re.compile(r"\w+")
 _SIG_RE = re.compile(r"\d+(?:[.,]\d+)?|[+×÷*/=<>^%√−]|(?<=[\d)])\s*-\s*(?=[\d(])")
 _EXTRA_FOLD = str.maketrans({"ı": "i", "ø": "o", "đ": "d", "ł": "l"})
@@ -60,6 +69,25 @@ def sync_timeout_from_env() -> float:
     return _env_float("DEDUP_SYNC_TIMEOUT_S", DEFAULT_SYNC_TIMEOUT_S, 1.0, 3600.0)
 
 
+def same_answer_threshold_from_env() -> float:
+    return _env_float("DEDUP_SAME_ANSWER_THRESHOLD", DEFAULT_SAME_ANSWER_THRESHOLD)
+
+
+def max_same_answer_from_env() -> int:
+    try:
+        return max(0, int(os.getenv("DEDUP_MAX_SAME_ANSWER", DEFAULT_MAX_SAME_ANSWER)))
+    except ValueError:
+        return DEFAULT_MAX_SAME_ANSWER
+
+
+def reread_interval_from_env() -> float:
+    return _env_float("DEDUP_REREAD_S", DEFAULT_REREAD_S, 0.0, 86400.0)
+
+
+def inflight_enabled() -> bool:
+    return os.getenv("TOPIC_INFLIGHT_RESERVE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def dedup_enabled() -> bool:
     return os.getenv("DEDUP_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
 
@@ -70,9 +98,9 @@ def normalize(text: Any) -> str:
 
 
 class Fingerprint:
-    __slots__ = ("lang", "tokens", "answer", "sig", "text", "qtype")
+    __slots__ = ("lang", "tokens", "answer", "sig", "text", "qtype", "scope")
 
-    def __init__(self, question: Any, answer: Any, lang: str, qtype: str = MCQ):
+    def __init__(self, question: Any, answer: Any, lang: str, qtype: str = MCQ, scope: Optional[Tuple[str, str]] = None):
         qn = normalize(question)
         an = "" if qtype == TRUE_FALSE else normalize(answer)  # True/False carries no information
         self.lang, self.qtype = lang, qtype
@@ -81,6 +109,18 @@ class Fingerprint:
         # sorted multiset: "7+12" == "12+7", but "12-7" keeps its own operator
         self.sig = tuple(sorted(m.replace(" ", "").replace(",", ".") for m in _SIG_RE.findall(qn)))
         self.text = str(question or "")[:160]
+        self.scope = scope  # (category, subcategory) casefolded; None = unknown (legacy rows)
+
+    def content_tokens(self) -> FrozenSet[str]:
+        return frozenset(t for t in self.tokens if not t.startswith("a:") and t not in _QSTOP)
+
+    def answer_key(self) -> str:
+        return " ".join(sorted(self.answer))
+
+
+def scope_of(category: Any, subcategory: Any) -> Optional[Tuple[str, str]]:
+    cat, sub = str(category or "").strip().casefold(), str(subcategory or "").strip().casefold()
+    return (cat, sub) if cat or sub else None
 
 
 def fingerprint_of(q: Any, lang: Optional[str] = None, default_qtype: str = MCQ) -> Optional[Fingerprint]:
@@ -96,7 +136,9 @@ def fingerprint_of(q: Any, lang: Optional[str] = None, default_qtype: str = MCQ)
     options = get(translations[lang], "options") or {}
     letter = str(get(q, "correct_answer") or get(q, "correct_option") or "").strip().upper()
     answer = options.get(letter) if isinstance(options, dict) else get(options, letter)
-    return Fingerprint(question, answer, lang, str(get(q, "question_type") or default_qtype))
+    cats, subs = get(q, "categories") or [], get(q, "sub_categories") or []
+    scope = scope_of(cats[0] if cats else None, subs[0] if subs else None)
+    return Fingerprint(question, answer, lang, str(get(q, "question_type") or default_qtype), scope)
 
 
 class QuestionLedger:
@@ -109,6 +151,11 @@ class QuestionLedger:
         self._by_id: Dict[str, int] = {}
         self._postings: Dict[str, List[int]] = {}
         self._pending: Dict[int, int] = {}
+        self._by_answer: Dict[str, List[int]] = {}
+        self.same_answer_threshold = same_answer_threshold_from_env()
+        self.max_same_answer = max_same_answer_from_env()
+        self._read_pos = 0
+        self._last_reread = time.monotonic()
         self._next_token = 0
         self._fh = None
         self._closed = False
@@ -137,6 +184,8 @@ class QuestionLedger:
         self._entries.append((doc_id, fp, pending))
         for t in fp.tokens:
             self._postings.setdefault(t, []).append(idx)
+        if fp.answer and fp.qtype != TRUE_FALSE:
+            self._by_answer.setdefault(fp.answer_key(), []).append(idx)
         return idx
 
     def _best(self, fp: Fingerprint, threshold: float) -> Tuple[Optional[str], float]:
@@ -156,11 +205,17 @@ class QuestionLedger:
             if other.lang != fp.lang or other.qtype != fp.qtype or other.sig != fp.sig:
                 continue
             m = len(other.tokens)
-            if not n or not m or min(n, m) / max(n, m) < threshold:
-                continue
-            if fp.answer and other.answer and fp.answer.isdisjoint(other.answer):
+            if not n or not m:
                 continue
             inter = len(fp.tokens & other.tokens)
+            if fp.answer and other.answer and fp.answer.isdisjoint(other.answer):
+                continue
+            if fp.answer and fp.answer == other.answer and fp.qtype != TRUE_FALSE and len(fp.sig) < 2:  # 2+ numbers = arithmetic template: a swapped noun is a new question
+                a, b = fp.content_tokens(), other.content_tokens()
+                if len(a | b) >= 2 and len(a & b) / len(a | b) > self.same_answer_threshold:
+                    return entry[0], len(a & b) / len(a | b)  # same answer + largely the same question
+            if inter != min(n, m) and min(n, m) / max(n, m) < threshold:  # containment (one side extends the other) skips the size ratio
+                continue
             score = inter / (n + m - inter)
             # one-sided difference = paraphrase/extension; both sides having own tokens = a swapped entity ("in the world"
             # vs "in Europe"), which needs the strict threshold
@@ -174,23 +229,43 @@ class QuestionLedger:
         """Atomic: raises DuplicateQuestionError if similar (committed or reserved), else returns a reservation token."""
         threshold = self.threshold_for(fp)
         with self._lock:
+            self._reread_locked()
             sim_id, score = self._best(fp, threshold)
             if sim_id is not None:
                 raise DuplicateQuestionError(sim_id, score, fp.text)
+            self._check_answer_cap(fp)
             self._next_token += 1
             token = self._next_token
             self._pending[token] = self._add(f"reserved:{token}", fp, True)
             return token
 
+    def _check_answer_cap(self, fp: Fingerprint) -> None:
+        """Too many entries already share this correct answer in the same (category, subcategory)."""
+        if not self.max_same_answer or not fp.answer or fp.qtype == TRUE_FALSE or all(t.isdigit() for t in fp.answer):
+            return
+        same = [i for i in self._by_answer.get(fp.answer_key(), ())
+                if self._entries[i] is not None and (fp.scope is None or self._entries[i][1].scope in (None, fp.scope))]
+        if len(same) >= self.max_same_answer:
+            raise DuplicateQuestionError(
+                self._entries[same[0]][0], 1.0,
+                f"herhangi bir soru (doğru cevabı '{fp.answer_key()}' olan; bu cevap bu alt kategoride {len(same)} kez kullanıldı)",
+            )
+
     def release(self, token: int) -> None:
         with self._lock:
             idx = self._pending.pop(token, None)
             if idx is not None:
+                fp = self._entries[idx][1]
                 self._entries[idx] = None
+                bucket = self._by_answer.get(fp.answer_key()) if fp.answer else None
+                if bucket and idx in bucket:  # released reservations must not accumulate
+                    bucket.remove(idx)
+                    if not bucket:
+                        del self._by_answer[fp.answer_key()]
 
     def _row(self, doc_id: str, collection: str, fp: Fingerprint) -> Dict[str, Any]:
         return {"i": doc_id, "c": collection, "l": fp.lang, "k": fp.qtype, "q": sorted(fp.tokens),
-                "a": sorted(fp.answer), "s": fp.sig, "t": fp.text}
+                "a": sorted(fp.answer), "s": fp.sig, "t": fp.text, "g": list(fp.scope) if fp.scope else None}
 
     def commit(self, token: int, doc_id: str, collection: str = "questions") -> None:
         with self._lock:
@@ -252,34 +327,62 @@ class QuestionLedger:
                     pass
                 self._fh = None
 
+    def _ingest(self, line: str) -> None:
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("not an object")
+        if "meta" in row:
+            self.synced = {str(k): str(v) for k, v in dict(row["meta"].get("synced") or {}).items()}
+        elif row.get("i") and row["i"] not in self._by_id:
+            qtype = str(row.get("k") or QTYPE_BY_COLLECTION.get(str(row.get("c") or ""), MCQ))  # rows written before "k" existed
+            scope = row.get("g")
+            fp = Fingerprint("", "", str(row.get("l") or "en"), qtype, tuple(str(x) for x in scope) if scope and len(scope) == 2 else None)
+            fp.tokens = frozenset(str(x) for x in row.get("q") or ())
+            fp.answer = frozenset(str(x) for x in row.get("a") or ())
+            fp.sig = tuple(sorted(str(x) for x in row.get("s") or ()))
+            fp.text = str(row.get("t") or "")
+            self._by_id[str(row["i"])] = self._add(str(row["i"]), fp)
+
     def _load(self) -> None:
         if not self.path or not os.path.exists(self.path):
             return
         try:
+            self._read_pos = os.path.getsize(self.path)  # rows appended while loading are re-read (idempotent) later
             with open(self.path, "r", encoding="utf-8-sig", errors="replace") as fh:
                 for line in fh:
                     if not line.strip():
                         continue
                     try:
-                        row = json.loads(line)
-                        if not isinstance(row, dict):
-                            raise ValueError("not an object")
-                        if "meta" in row:
-                            self.synced = {str(k): str(v) for k, v in dict(row["meta"].get("synced") or {}).items()}
-                        elif row.get("i") and row["i"] not in self._by_id:
-                            qtype = str(row.get("k") or QTYPE_BY_COLLECTION.get(str(row.get("c") or ""), MCQ))  # rows written before "k" existed
-                            fp = Fingerprint("", "", str(row.get("l") or "en"), qtype)
-                            fp.tokens = frozenset(str(x) for x in row.get("q") or ())
-                            fp.answer = frozenset(str(x) for x in row.get("a") or ())
-                            fp.sig = tuple(sorted(str(x) for x in row.get("s") or ()))
-                            fp.text = str(row.get("t") or "")
-                            self._by_id[str(row["i"])] = self._add(str(row["i"]), fp)
+                        self._ingest(line)
                     except (ValueError, TypeError, AttributeError):
                         self.skipped_rows += 1
         except OSError as exc:
             logger.warning("ledger okunamadı (%s); boş başlanıyor", exc)
         if self.skipped_rows:
             logger.warning("ledger: %d bozuk satır atlandı (%s)", self.skipped_rows, self.path)
+
+    def _reread_locked(self) -> None:
+        """Pick up rows another process appended since the last read (every DEDUP_REREAD_S; 0 = off). Caller holds the lock."""
+        interval = reread_interval_from_env()
+        if not self.path or not interval or time.monotonic() - self._last_reread < interval:
+            return
+        self._last_reread = time.monotonic()
+        try:
+            if os.path.getsize(self.path) <= self._read_pos:
+                return
+            with open(self.path, "rb") as fh:
+                fh.seek(self._read_pos)
+                chunk = fh.read()
+            complete = chunk[: chunk.rfind(b"\n") + 1]  # a half-written last line waits for the next pass
+            self._read_pos += len(complete)
+            for raw in complete.decode("utf-8", errors="replace").splitlines():
+                if raw.strip():
+                    try:
+                        self._ingest(raw)
+                    except (ValueError, TypeError, AttributeError):
+                        self.skipped_rows += 1
+        except OSError as exc:
+            logger.warning("ledger yeniden okunamadı: %s", exc)
 
     # --- Firestore sync (read-only) ---
     def sync_from_firestore(self, db: Any, timeout: Optional[float] = None) -> bool:
@@ -363,17 +466,27 @@ class QuestionLedger:
 class DedupGate:
     """Per-item handle: check() after generation, commit()/release() after the save outcome is known."""
 
-    def __init__(self, ledger: QuestionLedger, on_reject: Optional[Callable[[DuplicateQuestionError], None]] = None):
+    def __init__(self, ledger: QuestionLedger, on_reject: Optional[Callable[[DuplicateQuestionError], None]] = None,
+                 scope: Optional[Tuple[Any, Any]] = None, topic_tracker: Any = None):
         self.ledger, self.on_reject, self._token = ledger, on_reject, None
+        self.topic_tracker, self._raw_scope, self._topic_token, self._topic_entity = topic_tracker, scope, None, None
+        self.scope = scope_of(*scope) if scope else None  # the TARGET (category, subcategory): the candidate's own may be rewritten later
 
     def check(self, candidate: Any, language: str) -> None:
         self.release()
         fp = fingerprint_of(candidate, language)
         if fp is None:
             return
+        if self.scope:
+            fp.scope = self.scope
         try:
             self._token = self.ledger.check_and_reserve(fp)
+            entity = candidate.get("topic_entity") if isinstance(candidate, dict) else getattr(candidate, "topic_entity", None)
+            if self.topic_tracker is not None and self._raw_scope and entity and inflight_enabled():
+                self._topic_token = self.topic_tracker.reserve(*self._raw_scope, entity)
+                self._topic_entity = entity
         except DuplicateQuestionError as err:
+            self.release()
             logger.warning("%s: %s", err, err.text)
             if self.on_reject:
                 self.on_reject(err)
@@ -383,11 +496,18 @@ class DedupGate:
         if self._token is not None:
             self.ledger.commit(self._token, doc_id, collection)
             self._token = None
+        if self._topic_token is not None:  # recorded first so the entity is never unprotected in between
+            self.topic_tracker.record(*self._raw_scope, [self._topic_entity])
+            self.topic_tracker.release(self._topic_token)
+            self._topic_token = None
 
     def release(self) -> None:
         if self._token is not None:
             self.ledger.release(self._token)
             self._token = None
+        if self._topic_token is not None:
+            self.topic_tracker.release(self._topic_token)
+            self._topic_token = None
 
 
 _shared: Optional[QuestionLedger] = None

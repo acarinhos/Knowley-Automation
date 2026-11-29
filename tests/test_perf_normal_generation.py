@@ -89,7 +89,7 @@ class SourceReuseTests(unittest.TestCase):
     def _run_stage(self, translate_fn, env=None):
         manager = Mock()
         manager.generate_trivia.return_value = {"_provider": "gemini"}
-        candidate = MagicMock()
+        candidate = self.candidate = MagicMock()
         candidate.translations = {"en": MagicMock(model_dump=lambda: dict(SOURCE))}
         candidate.model_dump.return_value = {"correct_answer": "A", "question_type": "multiple_choice"}
 

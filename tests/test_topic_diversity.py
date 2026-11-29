@@ -40,7 +40,7 @@ class TopicDiversityTests(unittest.TestCase):
     def test_topic_terms_priority_and_fallbacks(self):
         tr = {"en": NS(keyword="rings", options={"A": "Visible rings", "B": "x"})}
         base = dict(correct_answer="A", translations=tr)
-        self.assertEqual(topic_terms(NS(topic_entity=" Saturn ", question_image_search_query="Jupiter", **base)), ["Saturn"])
+        self.assertEqual(topic_terms(NS(topic_entity=" Saturn ", question_image_search_query="Jupiter", **base)), ["Saturn", "Visible rings"])  # entity first, then the correct answer
         self.assertEqual(topic_terms(NS(topic_entity="", question_image_search_query="Saturn rings Wikimedia Commons image", **base)), ["Saturn rings"])
         self.assertEqual(topic_terms(NS(topic_entity=None, question_image_search_query=None, **base)), ["rings", "Visible rings"])
         self.assertEqual(topic_terms({"topic_entity": "Photosynthesis", "translations": {}}), ["Photosynthesis"])
@@ -57,7 +57,7 @@ class TopicDiversityTests(unittest.TestCase):
         # only stopwords -> falls back to keyword/answer
         self.assertEqual(topic_terms(NS(topic_entity=None, question_image_search_query="photo of a map", **base)), ["kw", "Ans"])
         long_entity = "The Treaty of Versailles signed after the First World War"
-        self.assertEqual(topic_terms(NS(topic_entity=long_entity, question_image_search_query=None, **base)), ["The Treaty of Versailles"])
+        self.assertEqual(topic_terms(NS(topic_entity=long_entity, question_image_search_query=None, **base)), ["The Treaty of Versailles", "Ans"])
         # still too long after 4 words -> fallback
         self.assertEqual(topic_terms(NS(topic_entity="Supercalifragilisticexpialidocious " * 2, question_image_search_query=None, **base)), ["kw", "Ans"])
 

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 
 import cohere
 from core import keep_awake
+from core.english_only import english_only_enabled
 from core.stage_timing import stage
 import requests
 from dotenv import load_dotenv
@@ -845,16 +846,17 @@ class MultiLLMManager:
         self.usage: Dict[str, Dict[str, Any]] = {}
         self.last_call: Dict[str, Any] = {}
 
-        self.gemini_models = _csv_env("GEMINI_MODELS", self.GEMINI_MODELS)
+        excluded = self._excluded_models()
+        self.gemini_models = [m for m in _csv_env("GEMINI_MODELS", self.GEMINI_MODELS) if m.casefold() not in excluded]
         quota_guard_setting = os.getenv("GEMINI_QUOTA_GUARD", "true").strip().casefold()
         self.gemini_quota_guard = (
             _GeminiQuotaGuard(self.gemini_models)
             if quota_guard_setting in {"1", "true", "yes", "on"}
             else None
         )
-        self.groq_models = _csv_env("GROQ_MODELS", self.GROQ_MODELS)
-        self.cohere_models = _csv_env("COHERE_MODELS", self.COHERE_MODELS)
-        self.nvidia_models = _csv_env("NVIDIA_MODELS", self.NVIDIA_MODELS)
+        self.groq_models = [m for m in _csv_env("GROQ_MODELS", self.GROQ_MODELS) if m.casefold() not in excluded]
+        self.cohere_models = [m for m in _csv_env("COHERE_MODELS", self.COHERE_MODELS) if m.casefold() not in excluded]
+        self.nvidia_models = [m for m in _csv_env("NVIDIA_MODELS", self.NVIDIA_MODELS) if m.casefold() not in excluded]
         self.claude_models = [m for m in _csv_env("CLAUDE_MODELS", self.CLAUDE_MODELS) if _valid_claude_model(m)]
         if not self.claude_models:
             self.claude_models = list(self.CLAUDE_MODELS)
@@ -864,6 +866,8 @@ class MultiLLMManager:
             if raw_provider_allowlist is not None
             else {"gemini", "groq", "cohere", "nvidia"}
         )
+        if raw_provider_allowlist is None and english_only_enabled():
+            allowed_providers.add("claude")  # last-resort fallback (see _last_resort); still needs a ready CLI
         self.primary_provider = os.getenv("LLM_PRIMARY_PROVIDER", "").strip().casefold()
         self._primary_excluded = False
         if self.primary_provider == "claude":
@@ -878,7 +882,7 @@ class MultiLLMManager:
             )
 
         self.gemini_key = os.getenv("GEMINI_API_KEY")
-        if self.gemini_key and (allowed_providers is None or "gemini" in allowed_providers):
+        if self.gemini_key and self.gemini_models and (allowed_providers is None or "gemini" in allowed_providers):
             try:
                 # Keep the default interactive timeout short, but allow bulk
                 # backfills to request a longer deadline via environment.
@@ -891,7 +895,7 @@ class MultiLLMManager:
                 logger.warning("Gemini başlatılamadı: %s", exc)
 
         self.groq_key = os.getenv("GROQ_API_KEY")
-        if self.groq_key and (allowed_providers is None or "groq" in allowed_providers):
+        if self.groq_key and self.groq_models and (allowed_providers is None or "groq" in allowed_providers):
             try:
                 self.groq_client = Groq(
                     api_key=self.groq_key,
@@ -903,7 +907,7 @@ class MultiLLMManager:
                 logger.warning("Groq başlatılamadı: %s", exc)
 
         self.cohere_key = os.getenv("COHERE_API_KEY")
-        if self.cohere_key and (allowed_providers is None or "cohere" in allowed_providers):
+        if self.cohere_key and self.cohere_models and (allowed_providers is None or "cohere" in allowed_providers):
             try:
                 self.cohere_client = cohere.ClientV2(
                     api_key=self.cohere_key,
@@ -916,7 +920,7 @@ class MultiLLMManager:
 
         self.nvidia_key = os.getenv("NVIDIA_API_KEY")
         self.nvidia_base_url = os.getenv("NVIDIA_BASE_URL", self.NVIDIA_BASE_URL).rstrip("/")
-        if self.nvidia_key and (allowed_providers is None or "nvidia" in allowed_providers):
+        if self.nvidia_key and self.nvidia_models and (allowed_providers is None or "nvidia" in allowed_providers):
             self.providers.append("nvidia")
 
         # Claude CLI only when explicitly listed in LLM_ALLOWED_PROVIDERS (never in the default set) and logged in.
@@ -1413,19 +1417,54 @@ class MultiLLMManager:
         mean_latency = sum(row[1] for row in samples) / len(samples) if not ok_latencies else sum(ok_latencies) / len(ok_latencies)
         return (round(failures / len(samples) * 10), int(mean_latency // 2))
 
+    WEAK_MODELS = ("command-r7b-12-2024",)  # live bench: invalid JSON / shallow facts; excluded by default in English-only mode
+
+    @classmethod
+    def _excluded_models(cls) -> set:
+        """LLM_EXCLUDED_MODELS (csv, casefolded) else WEAK_MODELS in English-only mode, else nothing. A provider whose
+        models are all excluded is not registered."""
+        raw = os.getenv("LLM_EXCLUDED_MODELS")
+        if raw is None:
+            return {m.casefold() for m in cls.WEAK_MODELS} if english_only_enabled() else set()
+        return {m.strip().casefold() for m in raw.split(",") if m.strip()}
+
+    def provider_state(self) -> Dict[str, str]:
+        """provider -> 'ready' | 'disabled: <reason>' | 'cooldown <n>s' (no keys, safe to log)."""
+        now, state = time.time(), {}
+        with self._lock:
+            for p in self.providers:
+                reason, until = self._provider_disabled_reason.get(p), float(self._provider_cooldown_until.get(p, 0.0))
+                state[p] = f"disabled: {reason}" if reason else f"cooldown {int(until - now)}s" if until > now else "ready"
+        return state
+
+    def log_provider_state(self) -> None:
+        last = self._last_resort()
+        logger.info("Sağlayıcı ön-durumu (sıra: API'ler önce, son çare=%s): %s | modeller: gemini=%s groq=%s cohere=%s nvidia=%s",
+                    sorted(last) or "-", self.provider_state(), self.gemini_models, self.groq_models,
+                    self.cohere_models, self.nvidia_models)
+
+    @staticmethod
+    def _last_resort() -> set:
+        """Providers tried only after every ready API provider: LLM_LAST_RESORT_PROVIDERS, else claude in English-only mode."""
+        raw = os.getenv("LLM_LAST_RESORT_PROVIDERS")
+        if raw is None:
+            return {"claude"} if english_only_enabled() else set()
+        return {p.strip().casefold() for p in raw.split(",") if p.strip()}
+
     def _health_ordered_providers(self) -> List[str]:
         """Usable providers by health, then cooling/disabled ones last; ties rotate in selection order."""
         now = time.time()
         with self._lock:
             monotonic_now = time.monotonic()
             # Equally healthy providers still rotate so free-tier quota is spread.
+            last_resort = self._last_resort()
             cursor = self._provider_cursor % max(1, len(self.providers))
             self._provider_cursor = cursor + 1
             def rank(item: tuple) -> tuple:
                 index, provider = item
                 disabled = provider in self._provider_disabled_reason
                 cooling = float(self._provider_cooldown_until.get(provider, 0.0)) > now
-                return (disabled, cooling, provider != self.primary_provider, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
+                return (disabled, cooling, provider in last_resort, provider != self.primary_provider, self._health_score(provider, monotonic_now), (index - cursor) % len(self.providers))
             return [provider for _i, provider in sorted(enumerate(self.providers), key=rank)]
 
     def generate_trivia(
@@ -1437,8 +1476,10 @@ class MultiLLMManager:
         max_output_tokens: Optional[int] = None,
         fast: bool = False,
         provider_prompts: Optional[Dict[str, str]] = None,
+        providers: Optional[Any] = None,
     ) -> Dict[str, Any]:
-        """``provider_prompts``: per-provider replacement user prompt (compact translation format for claude only).
+        """``providers``: restrict to (and order by) these provider names; None = all, unchanged.
+        ``provider_prompts``: per-provider replacement user prompt (compact translation format for claude only).
         ``fast``: latency-sensitive side calls (translation) skip providers that timed out
         recently and cap NVIDIA/Cohere per-call timeouts; generation never sets it."""
         errors: List[str] = []
@@ -1448,6 +1489,11 @@ class MultiLLMManager:
         token_kwargs = {"max_output_tokens": max_output_tokens} if max_output_tokens else {}
         # Health-ordered provider selection (replaces blind rotation).
         ordered_providers = self._health_ordered_providers()
+        if providers is not None:
+            wanted = [str(p).strip().casefold() for p in providers]
+            ordered_providers = [p for p in wanted if p in ordered_providers]
+            if not ordered_providers:
+                raise RuntimeError("İstenen LLM sağlayıcıları bu süreçte etkin değil.")
         if fast:
             now_m = time.monotonic()
             with self._lock:
