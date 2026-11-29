@@ -47,3 +47,20 @@ def test_fields_doc(tmp_path):
     assert "question_type" in md.read_text(encoding="utf-8") and csv_.read_text(encoding="utf-8-sig").startswith("key,")
     for sat_only in ("passage_topic", "stem_form", "math_topic", "solve_steps", "order_in_module"):
         assert sat_only not in tx.FIELD_DOCS
+
+
+def test_unknown_keys_rejected():
+    d = json.loads(json.dumps(tx.load_course("ap_biology")))
+    d["calculater"] = {}
+    with pytest.raises(ValidationError):
+        CourseBlueprint.model_validate(d)
+    d = json.loads(json.dumps(tx.load_course("ap_biology")))
+    d["units"][0]["wieght"] = 1
+    with pytest.raises(ValidationError):
+        CourseBlueprint.model_validate(d)
+
+
+def test_count_limit_matches_order_range():
+    from ap_engine.__main__ import main
+    with pytest.raises(SystemExit):
+        main(["--course", "ap_biology", "--count", str(tx.ORDER_RANGE[1] + 1)])

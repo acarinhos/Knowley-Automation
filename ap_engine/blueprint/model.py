@@ -3,17 +3,21 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .. import taxonomy as tx
 
 
-class Skill(BaseModel):
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # a misspelled key fails loudly
+
+
+class Skill(_Strict):
     id: str
     name: str
 
 
-class Unit(BaseModel):
+class Unit(_Strict):
     id: str
     number: int = Field(ge=1)
     title: str
@@ -21,7 +25,7 @@ class Unit(BaseModel):
     skills: list[str] = Field(min_length=1)
 
 
-class Calculator(BaseModel):
+class Calculator(_Strict):
     policy: Literal["never", "always", "mixed"]
     allowed_share: float = Field(ge=0, le=1)
 
@@ -35,7 +39,7 @@ class Calculator(BaseModel):
         return self
 
 
-class CourseBlueprint(BaseModel):
+class CourseBlueprint(_Strict):
     slug: str
     name: str
     ced: str

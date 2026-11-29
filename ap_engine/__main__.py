@@ -9,7 +9,7 @@ from .config import FIRESTORE_COLLECTION, WRITES_ENV
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ap_engine", description=__doc__)
     ap.add_argument("--course", choices=[*tx.COURSE_SLUGS, "all"], help="AP course slug (or all)")
-    ap.add_argument("--count", type=int, default=10, help="questions per course")
+    ap.add_argument("--count", type=int, default=10, choices=range(1, tx.ORDER_RANGE[1] + 1), metavar=f"1-{tx.ORDER_RANGE[1]}", help="questions per course (max = order_in_set limit)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--providers", help="comma-separated provider order, e.g. gemini,groq")
