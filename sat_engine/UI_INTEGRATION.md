@@ -34,3 +34,6 @@ The panel also has a read-only "Firebase Raporu" button (day/week/month counts, 
 Start from the repo root with `run_ui.bat` or `.venv\Scripts\python.exe ui_tkinter.py` (system Python lacks matplotlib/pymupdf/etc.).
 The panel runs its subprocesses with the repo's `.venv`/`venv` python if present (override: env var `SAT_PYTHON`), else the current interpreter.
 If the chosen interpreter lacks a SAT dependency the panel shows a red "Eksik paket: ..." warning; the Firebase Raporu path needs no matplotlib.
+
+## Provider selection fallback
+If no provider box is ticked at Start, the panel ticks the main-app defaults (or every shown provider except claude), logs it, and continues. claude is never auto-selected; an unfinished or failed claude probe (waits up to 3 s) just drops claude. Only when nothing is available does it show an error naming the missing `*_API_KEY` env vars (names only) and `claude auth login`. Saved prefs with no usable provider start with the defaults ticked.

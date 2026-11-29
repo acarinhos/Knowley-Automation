@@ -247,6 +247,7 @@ def test_panel_providers_flow(panel):
     assert panel.models["groq"].get() == panel.defaults["groq"] and panel._shown()[0] == "gemini"
     for p in panel.enabled.values():
         p.set(False)
+    panel.avail = []  # nothing available -> specific error
     with mock.patch.object(u.messagebox, "showerror") as se:
         assert panel._providers() is None
     se.assert_called_once()
@@ -300,3 +301,65 @@ def test_report_does_not_need_matplotlib(monkeypatch):
     import importlib
     monkeypatch.setitem(sys.modules, "matplotlib", None)  # import matplotlib -> ImportError
     importlib.reload(importlib.import_module("sat_engine.report"))
+
+
+def test_default_selection_never_claude():
+    assert u.default_selection(["claude", "gemini", "groq"], ["groq", "claude"]) == ["groq"]
+    assert u.default_selection(["claude", "gemini", "groq"], []) == ["gemini", "groq"]
+    assert u.default_selection(["claude"], ["claude"]) == []
+
+
+def test_no_provider_message_names_only():
+    m = u.no_provider_message([], False, env={})
+    assert "GEMINI_API_KEY" in m and "claude auth login" in m
+    assert "GEMINI_API_KEY" not in u.no_provider_message(["gemini"], True, env={})
+
+
+def test_load_prefs_drops_unknown(tmp_path):
+    f = tmp_path / "p.json"
+    f.write_text(json.dumps({"order": ["bogus", "groq"], "enabled": ["x", "gemini"]}), encoding="utf-8")
+    assert "enabled" not in u.load_prefs(f)  # unknown names -> list dropped -> defaults
+
+
+def _quiet(monkeypatch):
+    errs = []
+    monkeypatch.setattr(u.messagebox, "showerror", lambda *a, **k: errs.append(a[1]))
+    return errs
+
+
+def test_none_ticked_falls_back_to_defaults(panel, monkeypatch):
+    errs = _quiet(monkeypatch)
+    panel.avail = ["gemini", "groq"]
+    for v in panel.enabled.values():
+        v.set(False)
+    sel = panel._providers()
+    assert sel and sel[0] == ["gemini", "groq"] and not errs
+
+
+def test_claude_only_not_ready_falls_back(panel, monkeypatch):
+    errs = _quiet(monkeypatch)
+    panel.avail = ["gemini"]
+    panel._claude = False
+    for p, v in panel.enabled.items():
+        v.set(p == "claude")
+    assert panel._providers()[0] == ["gemini"] and not errs
+
+
+def test_claude_probe_unfinished_never_empty(panel, monkeypatch):
+    import threading
+    errs = _quiet(monkeypatch)
+    panel.avail = ["groq"]
+    panel._claude = None
+    panel._probe_thread = threading.Thread(target=lambda: time.sleep(0.2))
+    panel._probe_thread.start()
+    for p, v in panel.enabled.items():
+        v.set(p == "claude")
+    assert panel._providers()[0] == ["groq"] and not errs
+
+
+def test_nothing_available_specific_error(panel, monkeypatch):
+    errs = _quiet(monkeypatch)
+    panel.avail = []
+    panel._claude = False
+    assert panel._providers() is None
+    assert errs and "claude auth login" in errs[0]

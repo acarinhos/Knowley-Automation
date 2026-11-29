@@ -247,6 +247,23 @@ def global_llm_defaults():
         return [], {}
 
 
+def default_selection(shown, gsel):
+    """Fallback ticks when none are ticked: main-app defaults ∩ shown, else every shown provider; claude is never auto-selected."""
+    ok = [p for p in shown if p != "claude"]
+    return [p for p in ok if p in gsel] or ok
+
+
+def no_provider_message(avail, claude_ready, env=None):
+    """Why nothing can be selected (names only, never key values) and how to fix it."""
+    env = os.environ if env is None else env
+    miss = [llm.KEY_ENV[p] for p in llm.DEFAULT_ORDER if p not in avail and not env.get(llm.KEY_ENV[p])]
+    m = "Kullanılabilir sağlayıcı yok. "
+    if miss:
+        m += "API anahtarı eksik: " + ", ".join(miss) + " (.env dosyasında tanımlayın). "
+    m += "claude hazır." if claude_ready else "claude hazır değil veya giriş yapılmamış (terminalde: claude auth login)."
+    return m
+
+
 class SatPanel(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent)
@@ -270,8 +287,13 @@ class SatPanel(ttk.Frame):
         saved = [p for p in pr.get("order") or [] if p in llm.KNOWN]
         self.order = saved + [p for p in llm.KNOWN if p not in saved]
         gsel, gmodels = global_llm_defaults()  # main app's provider/model boxes; used only when nothing is saved here
-        self.enabled = {p: tk.BooleanVar(value=p in (pr["enabled"] if "enabled" in pr else (gsel or self.avail))) for p in llm.KNOWN}
+        self.gsel = gsel
+        en = pr.get("enabled")
+        if not [p for p in en or [] if p in self.avail]:  # nothing usable saved -> defaults, never an empty start
+            en = default_selection(self.avail, gsel)
+        self.enabled = {p: tk.BooleanVar(value=p in en) for p in llm.KNOWN}
         self.models = {p: tk.StringVar(value=(pr.get("models") or {}).get(p) or gmodels.get(p) or self.defaults[p]) for p in llm.KNOWN}
+        self._probe_thread = None
         self._claude = None  # filled by the probe thread (claude_ready() runs a subprocess)
         self._claude_shown = False
         self.health = {}
@@ -354,7 +376,7 @@ class SatPanel(ttk.Frame):
         if sum(self.enabled[p].get() for p in shown) == 1:
             tk.Label(self.pf, text="Tek sağlayıcı: hakem üreticiyle aynı olacak", bg=PANEL, fg=ORANGE, font=(FONT, 9)).pack(anchor="w")
         if not shown:
-            tk.Label(self.pf, text="API anahtarı olan sağlayıcı yok.", bg=PANEL, fg=RED, font=(FONT, 9)).pack(anchor="w")
+            tk.Label(self.pf, text=no_provider_message(self.avail, self._claude), wraplength=520, justify="left", bg=PANEL, fg=RED, font=(FONT, 9)).pack(anchor="w")
 
     def _move(self, p, d):
         sh = self._shown()
@@ -373,11 +395,28 @@ class SatPanel(ttk.Frame):
 
     def _providers(self):
         """-> (providers, models) or None after a friendly error; remembers the choice."""
+        t = self._probe_thread
+        if self._claude is None and t is not None and t.is_alive():
+            t.join(3)  # claude probe unfinished: give it a moment, then treat claude as not ready
+        shown = self._shown()
+        if self.enabled["claude"].get() and "claude" not in shown:
+            self._log_line("claude seçili ama hazır değil (giriş yapılmamış veya kontrol bitmedi); atlandı.")
+        enabled = {p for p in llm.KNOWN if self.enabled[p].get()}
+        models = {p: v.get() for p, v in self.models.items()}
         try:
-            sel = selection(self._shown(), {p for p in llm.KNOWN if self.enabled[p].get()}, {p: v.get() for p, v in self.models.items()}, self.defaults)
-        except ValueError as e:
-            messagebox.showerror("SAT", str(e), parent=self)
-            return None
+            sel = selection(shown, enabled, models, self.defaults)
+        except ValueError:
+            fb = default_selection(shown, self.gsel)
+            if not fb:
+                msg = no_provider_message(self.avail, bool(self._claude))
+                self._render_prov()
+                messagebox.showerror("SAT", msg, parent=self)
+                return None
+            for p in fb:
+                self.enabled[p].set(True)
+            self._log_line("Hiç sağlayıcı seçili değildi; varsayılan kullanıldı: " + ", ".join(fb))
+            self._render_prov()
+            sel = selection(shown, set(fb), models, self.defaults)
         bad = [f"{p}: {v.get().strip()}" for p, v in self.models.items() if v.get().strip() and not llm.valid_model(v.get().strip())]
         if bad:
             messagebox.showerror("SAT", "Geçersiz model adı (yalnızca harf/rakam/._:/@+-, '-' ile başlamaz): " + ", ".join(bad), parent=self)
@@ -385,6 +424,11 @@ class SatPanel(ttk.Frame):
         save_prefs({"order": self.order, "enabled": [p for p in llm.KNOWN if self.enabled[p].get()],
                     "models": {p: v.get().strip() for p, v in self.models.items() if v.get().strip() != self.defaults[p]}})
         return sel
+
+    def _log_line(self, text):
+        self.log.config(state="normal")
+        self.log.insert("end", text + "\n")
+        self.log.config(state="disabled")
 
     def _args(self):
         try:
@@ -409,7 +453,8 @@ class SatPanel(ttk.Frame):
             finally:
                 self._probe_busy = False
 
-        threading.Thread(target=work, daemon=True).start()
+        self._probe_thread = threading.Thread(target=work, daemon=True)
+        self._probe_thread.start()
 
     def _hint(self):
         seed = self.seed.get().strip()
