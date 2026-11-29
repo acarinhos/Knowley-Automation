@@ -99,7 +99,7 @@ def _vals(d, f):
 def taxonomy_report(docs: list) -> tuple[dict, list]:
     """Distribution, 'missing' count and balance of every new field + the target/balance flags (strings)."""
     out, flags = {}, []
-    for f in tx.NEW_FIELDS:
+    for f in (f for f in tx.NEW_FIELDS if f not in tx.STRUCTURED_FIELDS):
         sc = [d for d in docs if f not in _SCOPE or _SCOPE[f] == d.get("section")]
         c = Counter(x for d in sc for x in _vals(d, f))
         e = {"applies": len(sc), "missing": sum(1 for d in sc if not _vals(d, f)),

@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from . import remediation as rm
 from . import taxonomy as tx
 from .schema import TAXONOMY
 
@@ -145,6 +146,16 @@ def rows() -> list[tuple]:
     add("context", CONTEXTS, "math", "ours", lambda k: f" (target share {tx.CONTEXT_SHARES[k]:.0%})")
     add("solve_steps", SOLVE_STEPS, "math", "ours")
     add("visual_kind", VISUAL_KINDS, "math (figure)", "ours")
+    for sk, ts in rm.MATH_SUBSKILLS.items():
+        r += [("math_subskill", v.id, f"math / {sk} / {t}", "ours", v.desc, "") for t, vs in ts.items() for v in vs]
+    for sk, vs in rm.RW_TECHNIQUES.items():
+        r += [("rw_technique", v.id, f"rw / {sk}", "ours", v.desc, "") for v in vs]
+    for sk, vs in rm.RW_SUBSKILLS.items():
+        r += [("rw_subskill", v.id, f"rw / {sk}", "ours", v.desc, "") for v in vs]
+    for sec, vs in rm.MISTAKE_TYPES.items():
+        r += [("mistake_type", v.id, sec, "ours", v.desc, "") for v in vs]
+    for pt, d in rm.READING_SUGGESTIONS.items():
+        r += [("reading_suggestion", x, f"rw / passage_topic={pt} / {f}", "ours", "STUDY SUGGESTION (not exam content)", "") for f in ("areas", "example_authors_works", "techniques") for x in d[f]]
     add("difficulty", BANDS, "both", "official")
     add("difficulty_score", SCALE, "both", "official-scale")
     return r

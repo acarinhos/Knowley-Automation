@@ -154,7 +154,7 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
         stats["difficulty_score:respread"] += 1
     out = Path(plan_out) if plan_out else TAXONOMY_PLAN
     dist = {k: dict(Counter(str(x) for r in final.values() for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)]) if x is not None))
-            for k in NEW_FIELDS if k not in ("reading_level", "tags")}
+            for k in NEW_FIELDS if k not in ("reading_level", "tags", *tx.STRUCTURED_FIELDS)}
     c = {"total": len(docs), "classified_now": len(cls), "unclassified": stats["unclassified"], "to_update": len(plan), "unchanged": len(docs) - len(plan),
          "updated": 0, "failed": 0, "failed_ids": [], "dry_run": True, "fallbacks": dict(stats), "distribution": dist, "plan_file": str(out),
          "difficulty_by_band": {b: dict(sorted(Counter(r["difficulty_score"] for r in final.values() if r.get("difficulty") == b and r.get("difficulty_score") is not None).items()))
