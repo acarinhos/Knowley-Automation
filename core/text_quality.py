@@ -77,6 +77,21 @@ def language_leaks(content: Mapping[str, Any]) -> List[str]:
     return found
 
 
+_LETTER_CLAIM = re.compile(
+    r"\b(?i:correct\s+(?:answer|option|choice)\s+is|the\s+answer\s+is|answer\s*:|correct\s*:)\s*(?i:option\s+|choice\s+)?\(?([A-D])\)?"
+    r"(?=\s*(?:[.,;:!)\]]|$)|\s+(?:is|because|since|as)\b|\s+[-–—])"
+)
+
+
+def explanation_letter_mismatch(content: Mapping[str, Any], correct_letter: str) -> Optional[str]:
+    """'The correct answer is A' in the explanation/hint while the key says B (pilot question 32)."""
+    for field in ("explanation", "hint"):
+        for match in _LETTER_CLAIM.finditer(str(content.get(field) or "")):
+            if match.group(1) != correct_letter:
+                return f"{field} names option {match.group(1)} but the key is {correct_letter}"
+    return None
+
+
 def _hit(token: str, explanation: set) -> bool:
     return token in explanation or (len(token) >= 5 and any(e.startswith(token[:5]) for e in explanation))
 

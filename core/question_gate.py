@@ -14,7 +14,9 @@ import threading
 from functools import lru_cache
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Set, Tuple
 
-from core.text_quality import answer_key_check_enabled, answer_key_mismatch, lang_leak_check_enabled, language_leaks
+from core.text_quality import (
+    answer_key_check_enabled, answer_key_mismatch, explanation_letter_mismatch, lang_leak_check_enabled, language_leaks,
+)
 from core.question_types import BLANK_MARKER, FILL_BLANK, MULTIPLE_CHOICE, QUESTION_TYPES, TRUE_FALSE
 
 QUARANTINE_COLLECTION = "quarantine_questions"
@@ -24,6 +26,7 @@ DIFFICULTY_LABELS = ("Kolay", "Orta", "Zor")
 _PLACEHOLDER = re.compile(r"_probe|lorem ipsum|(?-i:\bTODO\b|\bTBD\b)|\[placeholder\]|<(?:question|option|soru|se[cç]enek)[^>]*>", re.I)
 _TEMPLATE_BRACES = re.compile(r"\{\{|\}\}")  # soft only: LaTeX / set notation uses braces legitimately
 _TEXT_FIELDS = ("question", "explanation", "simplified_question")
+_INTERNAL_FIELDS = {"distractor_trap_note", "keyword"}
 
 
 class Issue(NamedTuple):
@@ -185,9 +188,12 @@ def validate_question(
         if not str(content.get("question") or "").strip():
             bad("empty_question", lang)
         if lang == "en" and lang_leak_check_enabled() and (leaks := language_leaks(content)):
-            bad("language_leak", f"en content looks Turkish: {leaks}")
+            # trap note / keyword are internal (never shown to players): a Turkish one alone must not cost the whole question
+            (warn if set(leaks) <= _INTERNAL_FIELDS else bad)("language_leak", f"en content looks Turkish: {leaks}")
         if lang == source and qtype != TRUE_FALSE and answer_key_check_enabled() and (mismatch := answer_key_mismatch(content, str(answer))):
             bad("answer_key_mismatch", f"{lang}: {mismatch}")
+        if lang == source and answer in letters and answer_key_check_enabled() and (wrong := explanation_letter_mismatch(content, str(answer))):
+            bad("answer_letter_mismatch", f"{lang}: {wrong}")
         for fld in _TEXT_FIELDS:
             if _PLACEHOLDER.search(str(content.get(fld) or "")):
                 bad("placeholder_residue", f"{lang}.{fld}")

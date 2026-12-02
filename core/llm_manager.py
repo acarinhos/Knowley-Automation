@@ -820,6 +820,8 @@ class MultiLLMManager:
         "qwen/qwen3.8-27b",
     ]  # qwen3.6-27b removed: Groq answers 404 model_not_found
     # Live bench (production-size prompts): r7b 11s gen / 15s translation, r-08 ~35s, command-a times out (>90s).
+    # Groq on-demand per-minute input limits seen in production (413 "Limit 7000, Requested 7560" = prompt + max_tokens).
+    GROQ_MODEL_ITPM = {"qwen/qwen3.8-27b": 7000, "openai/gpt-oss-20b": 8000}
     COHERE_MODELS = ["command-r7b-12-2024", "command-r-08-2024", "command-a-03-2025"]
     # Live bench (production-size prompts): bolt-e4b ~11s gen / ~15s translation (occasional invalid JSON);
     # minimax-m3.1-flash valid but 28-47s. gpt-oss-20b times out even on tiny pings; riva-translate is a
@@ -1009,7 +1011,13 @@ class MultiLLMManager:
 
     def _call_groq(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
         last_error: Optional[Exception] = None
+        max_tokens = max_output_tokens or _int_env("GROQ_MAX_OUTPUT_TOKENS", 1800)
+        est_tokens = int((len(system_prompt) + len(user_prompt)) / 3.4) + max_tokens  # ~3.7 chars/token measured; 3.4 = safety margin
         for model_name in self.groq_models:
+            limit = self.GROQ_MODEL_ITPM.get(model_name)
+            if limit and est_tokens > limit:  # would be a guaranteed 413: do not burn a request on it
+                last_error = last_error or RuntimeError(f"istem ~{est_tokens} token, {model_name} sınırı {limit}")
+                continue
             try:
                 request = {
                     "model": model_name,
@@ -1021,7 +1029,7 @@ class MultiLLMManager:
                     # Free/on-demand Groq hesaplarında istem + azami çıktı
                     # birlikte TPM limitine sayılır. 2048 bu projenin uzun
                     # istemiyle 8000'i az farkla aşıyordu.
-                    "max_tokens": max_output_tokens or _int_env("GROQ_MAX_OUTPUT_TOKENS", 1800),
+                    "max_tokens": max_tokens,
                     "temperature": 0.7,
                 }
                 headers: Dict[str, Any] = {}
