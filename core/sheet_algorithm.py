@@ -9,6 +9,7 @@ olarak repoda tutulur.
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import unicodedata
@@ -95,6 +96,15 @@ class AlgorithmTarget:
     section: str = ""
     target_country: Optional[str] = None
     target_country_code: str = "GL"
+
+
+def _pick_by_fraction(fractions: List[float], count: int) -> List[int]:
+    """Indices of `count` leftover slots, drawn without replacement with probability proportional to each fraction.
+    The old "largest remainder first" always chose the heaviest records, so small totals (e.g. 50 of 154 over 32 countries)
+    collapsed onto the two top-weight subcategories (Temel Sinema / Temel Genel Kültür)."""
+    keyed = [(math.log(1.0 - random.random()) / f, i) for i, f in enumerate(fractions) if f > 0]  # log(u)/f: same order as u**(1/f), no underflow
+    keyed.sort(reverse=True)
+    return [i for _, i in keyed[:max(0, count)]]
 
 
 class SheetAlgorithmRepository:
@@ -757,20 +767,12 @@ class SheetAlgorithmRepository:
             remaining_total = requested_total - len(weighted_records)
             exact = [remaining_total * weight / natural_total for _, weight in weighted_records]
             allocations = [1 + int(value) for value in exact]
-            remaining = requested_total - sum(allocations)
-            remainder_order = list(range(len(weighted_records)))
-            random.shuffle(remainder_order)
-            remainder_order.sort(key=lambda index: exact[index] - int(exact[index]), reverse=True)
-            for index in remainder_order[:remaining]:
+            for index in _pick_by_fraction([e - int(e) for e in exact], requested_total - sum(allocations)):
                 allocations[index] += 1
         else:
             exact = [requested_total * weight / natural_total for _, weight in weighted_records]
             allocations = [int(value) for value in exact]
-            remaining = requested_total - sum(allocations)
-            remainder_order = list(range(len(weighted_records)))
-            random.shuffle(remainder_order)
-            remainder_order.sort(key=lambda index: exact[index] - allocations[index], reverse=True)
-            for index in remainder_order[:remaining]:
+            for index in _pick_by_fraction([e - a for e, a in zip(exact, allocations)], requested_total - sum(allocations)):
                 allocations[index] += 1
 
         cat_slots: Dict[str, List[AlgorithmTarget]] = {}

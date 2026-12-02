@@ -414,6 +414,10 @@ def _csv_env(name: str, defaults: List[str]) -> List[str]:
     return values or list(defaults)
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    return os.getenv(name, "1" if default else "0").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _int_env(name: str, default: Optional[int]) -> Optional[int]:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -820,6 +824,8 @@ class MultiLLMManager:
         "qwen/qwen3.8-27b",
     ]  # qwen3.6-27b removed: Groq answers 404 model_not_found
     # Live bench (production-size prompts): r7b 11s gen / 15s translation, r-08 ~35s, command-a times out (>90s).
+    # Groq on-demand per-minute input limits seen in production (413 "Limit 7000, Requested 7560" = prompt + max_tokens).
+    GROQ_MODEL_ITPM = {"qwen/qwen3.8-27b": 7000, "openai/gpt-oss-20b": 8000}
     COHERE_MODELS = ["command-r7b-12-2024", "command-r-08-2024", "command-a-03-2025"]
     # Live bench (production-size prompts): bolt-e4b ~11s gen / ~15s translation (occasional invalid JSON);
     # minimax-m3.1-flash valid but 28-47s. gpt-oss-20b times out even on tiny pings; riva-translate is a
@@ -1007,9 +1013,24 @@ class MultiLLMManager:
         text = re.sub(r"\b(?:sk[-_]|gsk_|nvapi-)[-_A-Za-z0-9]{10,}|\bAIza[-_A-Za-z0-9]{10,}", "[redacted]", text)
         return text[:300]  # truncate only after redaction so a cut key cannot leak
 
+    def _groq_itpm_limits(self) -> Dict[str, int]:
+        """GROQ_MODEL_ITPM plus env override GROQ_MODEL_ITPM_JSON='{"model": 6000}' (a paid tier: raise or set 0 to drop a model)."""
+        limits = dict(self.GROQ_MODEL_ITPM)
+        try:
+            limits.update({str(k): int(v) for k, v in json.loads(os.getenv("GROQ_MODEL_ITPM_JSON") or "{}").items()})
+        except (ValueError, TypeError, AttributeError):
+            logging.warning("GROQ_MODEL_ITPM_JSON geçersiz, yok sayıldı.")
+        return limits
+
     def _call_groq(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
         last_error: Optional[Exception] = None
+        max_tokens = max_output_tokens or _int_env("GROQ_MAX_OUTPUT_TOKENS", 1800)
+        est_tokens = int((len(system_prompt) + len(user_prompt)) / 3.4) + max_tokens  # ~3.7 chars/token measured; 3.4 = safety margin
         for model_name in self.groq_models:
+            limit = self._groq_itpm_limits().get(model_name) if _env_flag("GROQ_SKIP_OVERSIZE", True) else None
+            if limit and est_tokens > limit:  # would be a guaranteed 413: do not burn a request on it
+                last_error = last_error or RuntimeError(f"istem ~{est_tokens} token, {model_name} sınırı {limit}")
+                continue
             try:
                 request = {
                     "model": model_name,
@@ -1021,7 +1042,7 @@ class MultiLLMManager:
                     # Free/on-demand Groq hesaplarında istem + azami çıktı
                     # birlikte TPM limitine sayılır. 2048 bu projenin uzun
                     # istemiyle 8000'i az farkla aşıyordu.
-                    "max_tokens": max_output_tokens or _int_env("GROQ_MAX_OUTPUT_TOKENS", 1800),
+                    "max_tokens": max_tokens,
                     "temperature": 0.7,
                 }
                 headers: Dict[str, Any] = {}

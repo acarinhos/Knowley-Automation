@@ -1,11 +1,12 @@
 """Per (category, subcategory) memory of topics/entities already used, to keep the LLM from repeating them."""
 import logging
 import os
+import re
 import threading
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from core.question_ledger import DuplicateQuestionError
+from core.question_ledger import DuplicateQuestionError, inflight_enabled, normalize
 from core.text_quality import clean_topic_entity, looks_turkish
 
 
@@ -14,25 +15,31 @@ def _get(obj: Any, name: str) -> Any:
 
 
 def topic_terms(q: Any) -> List[str]:
-    """keyword + correct-answer option text from the en (else tr, else first) translation; works on models and dicts."""
+    entities, answers = topic_terms_split(q)
+    return entities + answers
+
+
+def topic_terms_split(q: Any) -> Tuple[List[str], List[str]]:
+    """(entities, answers): entity/keyword terms vs the correct-answer option text (en, else tr, else first translation)."""
     entity = str(_get(q, "topic_entity") or "").strip()
     if len(entity) > MAX_TERM_LEN:
         entity = " ".join(entity.split()[:4])  # record() would silently drop an over-long term
     entity = clean_topic_entity(entity)  # schema echo / Turkish / junk -> None, falls through to the other sources
     if entity:
         answer = _answer_text(q)
-        return [entity] + ([answer] if answer and answer.casefold() != entity.casefold() else [])
+        return [entity], ([answer] if answer and canon(answer) != canon(entity) else [])
     # visual: short form of the English image query (drops generic filler words anywhere)
     filler = {"of", "a", "an", "the", "labeled", "map", "photo", "photograph", "image", "picture", "diagram",
               "wikimedia", "commons", "illustration"}
     words = [w for w in str(_get(q, "question_image_search_query") or "").split() if w.casefold() not in filler]
     if words:
-        return [" ".join(words[:3])]
+        return [" ".join(words[:3])], []
     translations = _get(q, "translations") or {}
     tr = _source_content(q)
     if tr is None:
-        return []
-    return [str(t).strip() for t in (_get(tr, "keyword"), _answer_text(q)) if t and str(t).strip() and not looks_turkish(t)]
+        return [], []
+    keyword, answer = (str(t or "").strip() for t in (_get(tr, "keyword"), _answer_text(q)))
+    return [t for t in (keyword,) if t and not looks_turkish(t)], [t for t in (answer,) if t and not looks_turkish(t)]
 
 
 def _source_content(q: Any) -> Any:
@@ -56,6 +63,54 @@ def _answer_text(q: Any) -> Optional[str]:
     return answer if answer and not looks_turkish(answer) else None
 
 
+_PAREN = re.compile(r"[(\[]([^)\]]*)[)\]]")
+_NON_WORD = re.compile(r"[\W_]+")
+_YEAR = re.compile(r"(?:1[5-9]|20)\d\d$")
+_GENRE = frozenset("film movie tv series miniseries novel book song album play show franchise".split())
+
+
+def _paren(match: "re.Match") -> str:
+    """'(1927 film)' / '(1927)' is a Wikipedia-style qualifier of the SAME entity: dropped. Anything else
+    ('(planet)', '(element)', bare '(film)') names a different entity and is kept as part of the key."""
+    tokens = _NON_WORD.sub(" ", match.group(1).casefold()).split()
+    if tokens and any(_YEAR.match(t) for t in tokens) and all(_YEAR.match(t) or t in _GENRE for t in tokens):
+        return " "
+    return f" {match.group(1)} "
+
+
+def canon(text: Any) -> str:
+    """Canonical topic key: accent-folded casefold ('Sao Paulo' == 'São Paulo'), year/genre qualifiers dropped
+    ('Wings (1927 film)' == 'Wings') but other parentheses kept ('Mercury (planet)' != 'Mercury (element)'),
+    leading the/a/an dropped unless a single short word would remain ('The Who' != 'Who'), punctuation = space.
+    shortcut: no stemming/translation ('Islands' != 'Adalari'); non-English entities are not matched."""
+    words = _NON_WORD.sub(" ", _PAREN.sub(_paren, normalize(text))).split()
+    if len(words) > 1 and words[0] in ("the", "a", "an") and not (len(words) == 2 and len(words[1]) <= 3):
+        words = words[1:]
+    return " ".join(words)
+
+
+def reject_recorded_enabled() -> bool:
+    return os.getenv("TOPIC_REJECT_RECORDED", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def reject_answer_enabled() -> bool:
+    """Opt-in (TOPIC_REJECT_ANSWER=1): a candidate whose ANSWER text matches any recorded/in-flight term is rejected too."""
+    return os.getenv("TOPIC_REJECT_ANSWER", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def candidate_terms(q: Any) -> Tuple[Optional[str], Optional[str]]:
+    """(cleaned topic entity or None, English correct-answer text or None)."""
+    entity, answer = clean_topic_entity(_get(q, "topic_entity")), _answer_text(q)
+    if entity and answer and canon(answer) == canon(entity):
+        logging.info("cevap konuyla aynı (%s): yalnızca kayıt, ret yok", entity)
+        answer = None
+    return entity, answer
+
+
+def _valid_term(display: str) -> bool:
+    return 3 <= len(display) <= MAX_TERM_LEN and not display.replace(".", "").replace(",", "").isdigit()
+
+
 def _int_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, default)))
@@ -75,56 +130,86 @@ class TopicDiversityTracker:
         self._terms: Dict[Tuple[str, str], "OrderedDict[str, list]"] = {}  # norm -> [count, display]; order = recency
         self._seeded: set = set()
         self._inflight: Dict[Tuple[str, str], Dict[str, int]] = {}  # key -> norm entity -> reservation token
-        self._display: Dict[int, Tuple[Tuple[str, str], str, str]] = {}  # token -> (key, norm, display)
+        self._display: Dict[int, Tuple[Tuple[str, str], List[str], List[str]]] = {}  # token -> (key, norm, display)
         self._next_token = 0
 
     @staticmethod
     def _key(cat: str, sub: str) -> Tuple[str, str]:
         return (str(cat or "").strip().casefold(), str(sub or "").strip().casefold())
 
-    def record(self, cat: str, sub: str, terms: Iterable[str]) -> None:
+    def record(self, cat: str, sub: str, terms: Iterable[str], answers: Iterable[str] = ()) -> None:
+        """`answers` are terms that came from an answer option: kept for the avoid list but never hard-rejected on."""
         key = self._key(cat, sub)
+        soft = {canon(a) for a in answers}
         with self._lock:
             for term in terms:
                 display = " ".join(str(term).split())
-                if len(display) < 3 or len(display) > MAX_TERM_LEN or display.replace(".", "").replace(",", "").isdigit():
+                norm = canon(display)
+                if not _valid_term(display) or not norm:
                     continue
-                norm = display.casefold()
                 bucket = self._terms.setdefault(key, OrderedDict())
-                entry = bucket.setdefault(norm, [0, display])
+                entry = bucket.setdefault(norm, [0, display, False])  # count, display, seen as an entity
                 entry[0] += 1
+                entry[2] = entry[2] or norm not in soft
                 bucket.move_to_end(norm)
                 while len(bucket) > MAX_TERMS_PER_KEY:
                     bucket.popitem(last=False)
 
-    def reserve(self, cat: str, sub: str, entity: str) -> int:
-        """Atomically claim an entity while its question is still being generated/saved (parallel jobs never share one).
-        Raises DuplicateQuestionError when another in-flight item holds it (or, TOPIC_REJECT_RECORDED=1, it was already used)."""
-        key, norm = self._key(cat, sub), " ".join(str(entity).split()).casefold()
+    def record_question(self, cat: str, sub: str, q: Any) -> None:
+        entities, answers = topic_terms_split(q)
+        self.record(cat, sub, entities + answers, answers=answers)
+
+    def reserve(self, cat: str, sub: str, entity: Optional[str], *answers: str) -> int:
+        """Atomically claim the entity (and answer texts, for the avoid list) while its question is generated/saved.
+        Hard rejects (DuplicateQuestionError): the ENTITY is held by another in-flight item (TOPIC_INFLIGHT_RESERVE) or was
+        already recorded as an entity (TOPIC_REJECT_RECORDED, default on). Answer texts are only checked with
+        TOPIC_REJECT_ANSWER=1 (then against every recorded/in-flight term)."""
+        key = self._key(cat, sub)
+
+        def clean(items: Iterable[Any]) -> Dict[str, str]:
+            out: Dict[str, str] = {}
+            for term in items:
+                display = " ".join(str(term or "").split())
+                if _valid_term(display) and canon(display):
+                    out.setdefault(canon(display), display)
+            return out
+
+        ents = clean([entity])
+        ans = {n: d for n, d in clean(answers).items() if n not in ents}  # answer == own entity: not a separate claim
+        check_held, check_rec, check_ans = inflight_enabled(), reject_recorded_enabled(), reject_answer_enabled()
         with self._lock:
-            held = self._inflight.setdefault(key, {})
-            recorded = norm in self._terms.get(key, {}) and os.getenv("TOPIC_REJECT_RECORDED", "0").strip().lower() in ("1", "true", "yes", "on")
-            if norm in held or recorded:
-                raise DuplicateQuestionError(f"topic:{norm}", 1.0, f"konusu '{entity}' olan herhangi bir soru")
+            held, recorded = self._inflight.setdefault(key, {}), self._terms.get(key, {})
+            for norm, display in ents.items():
+                if (check_held and norm in held) or (check_rec and norm in recorded and (recorded[norm][2] or check_ans)):
+                    raise DuplicateQuestionError(f"topic:{norm}", 1.0, f"konusu '{display}' olan herhangi bir soru")
+            if check_ans:
+                for norm, display in ans.items():
+                    if (check_held and norm in held) or (check_rec and norm in recorded):
+                        raise DuplicateQuestionError(f"topic:{norm}", 1.0, f"cevabı '{display}' olan herhangi bir soru")
+            claimed = {**ents, **(ans if check_ans else {})}
             self._next_token += 1
-            held[norm] = self._next_token
-            self._display[self._next_token] = (key, norm, " ".join(str(entity).split()))
+            for norm in claimed:
+                held[norm] = self._next_token
+            self._display[self._next_token] = (key, list(claimed), list(ents.values()) or list(ans.values()))
             return self._next_token
 
     def release(self, token: int) -> None:
         with self._lock:
             info = self._display.pop(token, None)
             if info:
-                self._inflight.get(info[0], {}).pop(info[1], None)
+                held = self._inflight.get(info[0], {})
+                for norm in info[1]:
+                    if held.get(norm) == token:
+                        held.pop(norm)
 
     def recent(self, cat: str, sub: str, limit: int = 40) -> List[str]:
         key = self._key(cat, sub)
         with self._lock:
             bucket = self._terms.get(key, {})
             newest_first = list(reversed(bucket.values()))
-            inflight = [self._display[t][2] for t in self._inflight.get(key, {}).values() if t in self._display]
+            inflight = [self._display[t][2][0] for t in dict.fromkeys(self._inflight.get(key, {}).values()) if t in self._display and self._display[t][2]]
         newest_first.sort(key=lambda e: -e[0])  # stable: ties stay newest-first
-        merged = inflight + [d for _, d in newest_first if d not in inflight]  # in-flight first: other jobs are on it right now
+        merged = inflight + [e[1] for e in newest_first if e[1] not in inflight]  # in-flight first: other jobs are on it right now
         return merged[:limit]
 
     def seed_from_db(self, db: Any, cat: str, sub: str, limit: Optional[int] = None, question_type: Any = None) -> None:
@@ -148,7 +233,7 @@ class TopicDiversityTracker:
                     rows.sort(key=lambda d: str(d.get("created_at") or ""))  # oldest first: the newest end up most recent
                     for data in rows:
                         if cat in (data.get("categories") or [cat]):
-                            self.record(cat, sub, topic_terms(data))
+                            self.record_question(cat, sub, data)
                     self._seeded.add(seed_key)
                 except Exception as exc:
                     logging.warning("topic diversity seed failed for %s/%s (%s): %s", cat, sub, collection, exc)

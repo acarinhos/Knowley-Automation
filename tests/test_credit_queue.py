@@ -82,6 +82,13 @@ class CreditQueueAndFoundationalTriviaTests(unittest.TestCase):
         self.assertIn("ZORUNLU ODAK NOKTASI VE KAPSAM KILAVUZU", prompt)
         self.assertIn("Mezopotamya ve antik başkentler", prompt)
 
+    def test_small_total_without_country_spreads_over_categories(self):
+        # Regression: 50 of 154 over all countries used to collapse onto Temel Sinema / Temel Genel Kültür only.
+        for _ in range(5):
+            queue = self.repo.build_credit_queue("154", total_count=50)
+            self.assertEqual(len(queue), 50)
+            self.assertGreaterEqual(len({t.category for t in queue}), 8)
+
 
 if __name__ == "__main__":
     unittest.main()

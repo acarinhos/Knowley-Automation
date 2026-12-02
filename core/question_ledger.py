@@ -470,6 +470,7 @@ class DedupGate:
                  scope: Optional[Tuple[Any, Any]] = None, topic_tracker: Any = None):
         self.ledger, self.on_reject, self._token = ledger, on_reject, None
         self.topic_tracker, self._raw_scope, self._topic_token, self._topic_entity = topic_tracker, scope, None, None
+        self._topic_answers: list = []
         self.scope = scope_of(*scope) if scope else None  # the TARGET (category, subcategory): the candidate's own may be rewritten later
 
     def check(self, candidate: Any, language: str) -> None:
@@ -481,10 +482,12 @@ class DedupGate:
             fp.scope = self.scope
         try:
             self._token = self.ledger.check_and_reserve(fp)
-            entity = candidate.get("topic_entity") if isinstance(candidate, dict) else getattr(candidate, "topic_entity", None)
-            if self.topic_tracker is not None and self._raw_scope and entity and inflight_enabled():
-                self._topic_token = self.topic_tracker.reserve(*self._raw_scope, entity)
-                self._topic_entity = entity
+            if self.topic_tracker is not None and self._raw_scope:
+                from core.topic_diversity import candidate_terms, reject_recorded_enabled
+                entity, answer = candidate_terms(candidate)
+                if entity and (inflight_enabled() or reject_recorded_enabled()):
+                    self._topic_token = self.topic_tracker.reserve(*self._raw_scope, entity, *([answer] if answer else []))
+                    self._topic_entity, self._topic_answers = [entity], [answer] if answer else []
         except DuplicateQuestionError as err:
             self.release()
             logger.warning("%s: %s", err, err.text)
@@ -497,7 +500,7 @@ class DedupGate:
             self.ledger.commit(self._token, doc_id, collection)
             self._token = None
         if self._topic_token is not None:  # recorded first so the entity is never unprotected in between
-            self.topic_tracker.record(*self._raw_scope, [self._topic_entity])
+            self.topic_tracker.record(*self._raw_scope, self._topic_entity + self._topic_answers, answers=self._topic_answers)
             self.topic_tracker.release(self._topic_token)
             self._topic_token = None
 
