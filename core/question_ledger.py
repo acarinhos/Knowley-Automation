@@ -481,10 +481,12 @@ class DedupGate:
             fp.scope = self.scope
         try:
             self._token = self.ledger.check_and_reserve(fp)
-            entity = candidate.get("topic_entity") if isinstance(candidate, dict) else getattr(candidate, "topic_entity", None)
-            if self.topic_tracker is not None and self._raw_scope and entity and inflight_enabled():
-                self._topic_token = self.topic_tracker.reserve(*self._raw_scope, entity)
-                self._topic_entity = entity
+            if self.topic_tracker is not None and self._raw_scope:
+                from core.topic_diversity import candidate_terms, reject_recorded_enabled
+                terms = candidate_terms(candidate) if (inflight_enabled() or reject_recorded_enabled()) else []
+                if terms:
+                    self._topic_token = self.topic_tracker.reserve(*self._raw_scope, *terms)
+                    self._topic_entity = self.topic_tracker.reserved_terms(self._topic_token)
         except DuplicateQuestionError as err:
             self.release()
             logger.warning("%s: %s", err, err.text)
@@ -497,7 +499,7 @@ class DedupGate:
             self.ledger.commit(self._token, doc_id, collection)
             self._token = None
         if self._topic_token is not None:  # recorded first so the entity is never unprotected in between
-            self.topic_tracker.record(*self._raw_scope, [self._topic_entity])
+            self.topic_tracker.record(*self._raw_scope, self._topic_entity)
             self.topic_tracker.release(self._topic_token)
             self._topic_token = None
 

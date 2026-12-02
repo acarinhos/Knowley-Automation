@@ -1,11 +1,12 @@
 """Per (category, subcategory) memory of topics/entities already used, to keep the LLM from repeating them."""
 import logging
 import os
+import re
 import threading
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from core.question_ledger import DuplicateQuestionError
+from core.question_ledger import DuplicateQuestionError, inflight_enabled, normalize
 from core.text_quality import clean_topic_entity, looks_turkish
 
 
@@ -56,6 +57,35 @@ def _answer_text(q: Any) -> Optional[str]:
     return answer if answer and not looks_turkish(answer) else None
 
 
+_PAREN = re.compile(r"[(\[][^)\]]*[)\]]")
+_NON_WORD = re.compile(r"[\W_]+")
+
+
+def canon(text: Any) -> str:
+    """Canonical topic key: accent-folded casefold, '(1927 film)' dropped, leading the/a/an dropped, punctuation = space.
+    shortcut: no stemming/translation ('Islands' != 'Adalari'); non-English entities are handled by falling back to the answer text."""
+    folded = normalize(text)
+    words = _NON_WORD.sub(" ", _PAREN.sub(" ", folded)).split() or _NON_WORD.sub(" ", folded).split()
+    if len(words) > 1 and words[0] in ("the", "a", "an"):
+        words = words[1:]
+    return " ".join(words)
+
+
+def reject_recorded_enabled() -> bool:
+    return os.getenv("TOPIC_REJECT_RECORDED", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def candidate_terms(q: Any) -> List[str]:
+    """Topic keys a candidate claims: its cleaned entity (if any) and its correct-answer text (English only)."""
+    entity = clean_topic_entity(_get(q, "topic_entity"))
+    answer = _answer_text(q)
+    return [t for t in (entity, answer) if t]
+
+
+def _valid_term(display: str) -> bool:
+    return 3 <= len(display) <= MAX_TERM_LEN and not display.replace(".", "").replace(",", "").isdigit()
+
+
 def _int_env(name: str, default: int) -> int:
     try:
         return max(1, int(os.getenv(name, default)))
@@ -75,7 +105,7 @@ class TopicDiversityTracker:
         self._terms: Dict[Tuple[str, str], "OrderedDict[str, list]"] = {}  # norm -> [count, display]; order = recency
         self._seeded: set = set()
         self._inflight: Dict[Tuple[str, str], Dict[str, int]] = {}  # key -> norm entity -> reservation token
-        self._display: Dict[int, Tuple[Tuple[str, str], str, str]] = {}  # token -> (key, norm, display)
+        self._display: Dict[int, Tuple[Tuple[str, str], List[str], List[str]]] = {}  # token -> (key, norm, display)
         self._next_token = 0
 
     @staticmethod
@@ -87,9 +117,9 @@ class TopicDiversityTracker:
         with self._lock:
             for term in terms:
                 display = " ".join(str(term).split())
-                if len(display) < 3 or len(display) > MAX_TERM_LEN or display.replace(".", "").replace(",", "").isdigit():
+                norm = canon(display)
+                if not _valid_term(display) or not norm:
                     continue
-                norm = display.casefold()
                 bucket = self._terms.setdefault(key, OrderedDict())
                 entry = bucket.setdefault(norm, [0, display])
                 entry[0] += 1
@@ -97,32 +127,49 @@ class TopicDiversityTracker:
                 while len(bucket) > MAX_TERMS_PER_KEY:
                     bucket.popitem(last=False)
 
-    def reserve(self, cat: str, sub: str, entity: str) -> int:
-        """Atomically claim an entity while its question is still being generated/saved (parallel jobs never share one).
-        Raises DuplicateQuestionError when another in-flight item holds it (or, TOPIC_REJECT_RECORDED=1, it was already used)."""
-        key, norm = self._key(cat, sub), " ".join(str(entity).split()).casefold()
+    def reserve(self, cat: str, sub: str, entity: str, *more: str) -> int:
+        """Atomically claim the entity (and extra terms, e.g. the answer text) while the question is generated/saved.
+        Raises DuplicateQuestionError when another in-flight item holds any of them (TOPIC_INFLIGHT_RESERVE) or it was
+        already recorded (TOPIC_REJECT_RECORDED, default on)."""
+        key = self._key(cat, sub)
+        terms: Dict[str, str] = {}
+        for term in (entity, *more):
+            display = " ".join(str(term or "").split())
+            norm = canon(display)
+            if norm and (term is entity or _valid_term(display)):
+                terms.setdefault(norm, display)
+        check_held, check_rec = inflight_enabled(), reject_recorded_enabled()
         with self._lock:
-            held = self._inflight.setdefault(key, {})
-            recorded = norm in self._terms.get(key, {}) and os.getenv("TOPIC_REJECT_RECORDED", "0").strip().lower() in ("1", "true", "yes", "on")
-            if norm in held or recorded:
-                raise DuplicateQuestionError(f"topic:{norm}", 1.0, f"konusu '{entity}' olan herhangi bir soru")
+            held, recorded = self._inflight.setdefault(key, {}), self._terms.get(key, {})
+            for norm, display in terms.items():
+                if (check_held and norm in held) or (check_rec and norm in recorded):
+                    raise DuplicateQuestionError(f"topic:{norm}", 1.0, f"konusu/cevabı '{display}' olan herhangi bir soru")
             self._next_token += 1
-            held[norm] = self._next_token
-            self._display[self._next_token] = (key, norm, " ".join(str(entity).split()))
+            for norm in terms:
+                held[norm] = self._next_token
+            self._display[self._next_token] = (key, list(terms), list(terms.values()))
             return self._next_token
 
     def release(self, token: int) -> None:
         with self._lock:
             info = self._display.pop(token, None)
             if info:
-                self._inflight.get(info[0], {}).pop(info[1], None)
+                held = self._inflight.get(info[0], {})
+                for norm in info[1]:
+                    if held.get(norm) == token:
+                        held.pop(norm)
+
+    def reserved_terms(self, token: int) -> List[str]:
+        with self._lock:
+            info = self._display.get(token)
+            return list(info[2]) if info else []
 
     def recent(self, cat: str, sub: str, limit: int = 40) -> List[str]:
         key = self._key(cat, sub)
         with self._lock:
             bucket = self._terms.get(key, {})
             newest_first = list(reversed(bucket.values()))
-            inflight = [self._display[t][2] for t in self._inflight.get(key, {}).values() if t in self._display]
+            inflight = [self._display[t][2][0] for t in dict.fromkeys(self._inflight.get(key, {}).values()) if t in self._display and self._display[t][2]]
         newest_first.sort(key=lambda e: -e[0])  # stable: ties stay newest-first
         merged = inflight + [d for _, d in newest_first if d not in inflight]  # in-flight first: other jobs are on it right now
         return merged[:limit]
