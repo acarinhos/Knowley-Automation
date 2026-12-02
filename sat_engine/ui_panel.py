@@ -572,8 +572,8 @@ class SatPanel(ttk.Frame):
             if self._want_claude and self._claude is not None:
                 self._want_claude = False
                 if self._claude:
-                    for p in llm.KNOWN:
-                        self.enabled[p].set(p == "claude")
+                    for k in llm.KNOWN:
+                        self.enabled[k].set(k == "claude")
                     self._log_line("Kayıtlı seçim (yalnızca claude) uygulandı.")
                 else:
                     self._log_line("Kayıtlı seçim yalnızca claude idi ama claude hazır değil; varsayılan sağlayıcılar kullanılıyor.")
