@@ -363,3 +363,52 @@ def test_nothing_available_specific_error(panel, monkeypatch):
     panel._claude = False
     assert panel._providers() is None
     assert errs and "claude auth login" in errs[0]
+
+
+def test_no_provider_message_probe_pending():
+    assert "kontrolü sürüyor" in u.no_provider_message([], None, env={})
+    assert "hazır değil" not in u.no_provider_message([], None, env={})
+
+
+def test_fallback_not_persisted(panel, monkeypatch):
+    _quiet(monkeypatch)
+    saved = []
+    monkeypatch.setattr(u, "save_prefs", lambda *a, **k: saved.append(a))
+    panel.avail = ["gemini"]
+    panel._claude = False
+    for v in panel.enabled.values():
+        v.set(False)
+    assert panel._providers()[0] == ["gemini"] and not saved
+    assert panel._providers()[0] == ["gemini"] and len(saved) == 1  # now explicit (ticked) -> persisted
+
+
+def test_claude_only_pref_applied_after_probe(panel, monkeypatch):
+    panel._want_claude = True
+    panel._claude = True
+    panel._tick()
+    assert panel.enabled["claude"].get() and not any(v.get() for p, v in panel.enabled.items() if p != "claude")
+    assert not panel._want_claude
+
+
+def test_claude_only_pref_probe_not_ready_logs(panel, monkeypatch):
+    panel._want_claude = True
+    panel._claude = False
+    panel._tick()
+    assert not panel.enabled["claude"].get() and not panel._want_claude
+    assert "claude hazır değil" in panel.log.get("1.0", "end")
+
+
+def test_probe_wait_only_once(panel, monkeypatch):
+    import threading
+    _quiet(monkeypatch)
+    panel.avail = ["groq"]
+    panel._claude = None
+    ev = threading.Event()
+    panel._probe_thread = threading.Thread(target=ev.wait)
+    panel._probe_thread.start()
+    calls = []
+    real = panel._probe_thread.join
+    monkeypatch.setattr(panel._probe_thread, "join", lambda t=None: calls.append(t) or real(0.01))
+    panel._providers(); panel._providers()
+    ev.set()
+    assert len(calls) == 1

@@ -260,7 +260,7 @@ def no_provider_message(avail, claude_ready, env=None):
     m = "Kullanılabilir sağlayıcı yok. "
     if miss:
         m += "API anahtarı eksik: " + ", ".join(miss) + " (.env dosyasında tanımlayın). "
-    m += "claude hazır." if claude_ready else "claude hazır değil veya giriş yapılmamış (terminalde: claude auth login)."
+    m += "claude kontrolü sürüyor." if claude_ready is None else "claude hazır." if claude_ready else "claude hazır değil veya giriş yapılmamış (terminalde: claude auth login)."
     return m
 
 
@@ -289,6 +289,8 @@ class SatPanel(ttk.Frame):
         gsel, gmodels = global_llm_defaults()  # main app's provider/model boxes; used only when nothing is saved here
         self.gsel = gsel
         en = pr.get("enabled")
+        self._want_claude = [p for p in en or [] if p in llm.KNOWN] == ["claude"]  # claude-only intent: resolved when the probe finishes
+        self._waited = False
         if not [p for p in en or [] if p in self.avail]:  # nothing usable saved -> defaults, never an empty start
             en = default_selection(self.avail, gsel)
         self.enabled = {p: tk.BooleanVar(value=p in en) for p in llm.KNOWN}
@@ -388,6 +390,7 @@ class SatPanel(ttk.Frame):
 
     def _reset_prov(self):
         self.order = list(llm.KNOWN)
+        self._want_claude = False
         for p in llm.KNOWN:
             self.enabled[p].set(p in self.avail)
             self.models[p].set(self.defaults[p])
@@ -397,8 +400,11 @@ class SatPanel(ttk.Frame):
         """-> (providers, models) or None after a friendly error; remembers the choice."""
         t = self._probe_thread
         if self._claude is None and t is not None and t.is_alive():
-            t.join(3)  # claude probe unfinished: give it a moment, then treat claude as not ready
+            if not self._waited:
+                self._waited = True
+                t.join(3)  # claude probe unfinished: wait once, then treat claude as not ready
         shown = self._shown()
+        auto = False
         if self.enabled["claude"].get() and "claude" not in shown:
             self._log_line("claude seçili ama hazır değil (giriş yapılmamış veya kontrol bitmedi); atlandı.")
         enabled = {p for p in llm.KNOWN if self.enabled[p].get()}
@@ -408,10 +414,11 @@ class SatPanel(ttk.Frame):
         except ValueError:
             fb = default_selection(shown, self.gsel)
             if not fb:
-                msg = no_provider_message(self.avail, bool(self._claude))
+                msg = no_provider_message(self.avail, self._claude)
                 self._render_prov()
                 messagebox.showerror("SAT", msg, parent=self)
                 return None
+            auto = True
             for p in fb:
                 self.enabled[p].set(True)
             self._log_line("Hiç sağlayıcı seçili değildi; varsayılan kullanıldı: " + ", ".join(fb))
@@ -421,8 +428,9 @@ class SatPanel(ttk.Frame):
         if bad:
             messagebox.showerror("SAT", "Geçersiz model adı (yalnızca harf/rakam/._:/@+-, '-' ile başlamaz): " + ", ".join(bad), parent=self)
             return None
-        save_prefs({"order": self.order, "enabled": [p for p in llm.KNOWN if self.enabled[p].get()],
-                    "models": {p: v.get().strip() for p, v in self.models.items() if v.get().strip() != self.defaults[p]}})
+        if not auto:  # only explicit user choices are persisted
+            save_prefs({"order": self.order, "enabled": [p for p in llm.KNOWN if self.enabled[p].get()],
+                        "models": {p: v.get().strip() for p, v in self.models.items() if v.get().strip() != self.defaults[p]}})
         return sel
 
     def _log_line(self, text):
@@ -561,6 +569,15 @@ class SatPanel(ttk.Frame):
             self._probe()
             d = load_progress()
             p = parse_progress(d)
+            if self._want_claude and self._claude is not None:
+                self._want_claude = False
+                if self._claude:
+                    for p in llm.KNOWN:
+                        self.enabled[p].set(p == "claude")
+                    self._log_line("Kayıtlı seçim (yalnızca claude) uygulandı.")
+                else:
+                    self._log_line("Kayıtlı seçim yalnızca claude idi ama claude hazır değil; varsayılan sağlayıcılar kullanılıyor.")
+                self._claude_shown = False
             if self._claude and not self._claude_shown:
                 self._claude_shown = True
                 self._render_prov()
