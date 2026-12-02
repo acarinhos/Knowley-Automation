@@ -23,6 +23,7 @@ class Progress:
         self.done.update(done or {})
         self.start_done = sum(self.done.values())
         self.rejected = self.failed = 0
+        self.remediation_ok = self.remediation_failed = 0
         self.balance = None  # per-field distribution, set when a session ends
         self.echo, self.heartbeat = echo, heartbeat
         self.t0 = time.monotonic()
@@ -42,7 +43,7 @@ class Progress:
         new = n - self.start_done
         eta = (total - n) * el / new if new > 0 else None
         return {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "accepted": n, "total": total, "failed": self.failed,
-                "rejected": self.rejected, "sections": {k: {"done": self.done.get(k, 0), "target": v} for k, v in self.targets.items()},
+                "rejected": self.rejected, "remediation_ok": self.remediation_ok, "remediation_failed": self.remediation_failed, "sections": {k: {"done": self.done.get(k, 0), "target": v} for k, v in self.targets.items()},
                 "elapsed_s": round(el), "eta_s": None if eta is None else round(eta), "providers": llm.stats(), **({"balance": self.balance} if self.balance else {})}
 
     def _write(self):
@@ -63,6 +64,14 @@ class Progress:
                 self.done[section] = self.done.get(section, 0) + 1
                 self._write()
 
+    def remediation(self, ok: bool):
+        with self.lock:
+            if ok:
+                self.remediation_ok += 1
+            else:
+                self.remediation_failed += 1
+            self._write()
+
     def event(self, slot, status, provider="", secs=0.0, note=""):
         """status: OK | REJ | FAIL"""
         with self.lock:
@@ -76,7 +85,7 @@ class Progress:
             eta = fmt(s["eta_s"]) if s["eta_s"] is not None else "?"
             self._say(f"[{s['accepted']:>3}/{s['total']}] {slot.section} m{slot.module} {slot.difficulty} {slot.skill}  {status:<4} "
                       f"{provider} {secs:.0f}s{' ' + note[:110] if note else ''} | {self._counts()} | rej {self.rejected} | "
-                      f"fail {self.failed} | elapsed {fmt(s['elapsed_s'])} | ETA ~{eta}")
+                      f"fail {self.failed} | rem {self.remediation_ok}ok/{self.remediation_failed}fail | elapsed {fmt(s['elapsed_s'])} | ETA ~{eta}")
             self._write()
 
     def beat(self):

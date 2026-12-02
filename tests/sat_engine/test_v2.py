@@ -176,7 +176,8 @@ def test_field_docs_official_column_and_options_doc(tmp_path):
     from sat_engine.schema import TAXONOMY
     want |= {("domain", d) for s in TAXONOMY.values() for d in s} | {("skill", k) for s in TAXONOMY.values() for ks in s.values() for k in ks}
     assert want <= got
-    assert all(r[4] and r[5] for r in csv.reader((tmp_path / "SAT_CATEGORY_OPTIONS.csv").open(encoding="utf-8-sig")))  # EN + TR meaning everywhere
+    new = {"math_subskill", "rw_technique", "rw_subskill", "mistake_type", "reading_suggestion"}  # remediation vocab: English meaning only
+    assert all(r[4] and (r[5] or r[0] in new) for r in csv.reader((tmp_path / "SAT_CATEGORY_OPTIONS.csv").open(encoding="utf-8-sig")))  # EN (+ TR) meaning everywhere
 
 
 def test_bad_score_docs_stay_v1_and_are_listed(tmp_path):

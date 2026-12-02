@@ -99,7 +99,7 @@ def _vals(d, f):
 def taxonomy_report(docs: list) -> tuple[dict, list]:
     """Distribution, 'missing' count and balance of every new field + the target/balance flags (strings)."""
     out, flags = {}, []
-    for f in tx.NEW_FIELDS:
+    for f in (f for f in tx.NEW_FIELDS if f not in tx.STRUCTURED_FIELDS):
         sc = [d for d in docs if f not in _SCOPE or _SCOPE[f] == d.get("section")]
         c = Counter(x for d in sc for x in _vals(d, f))
         e = {"applies": len(sc), "missing": sum(1 for d in sc if not _vals(d, f)),
@@ -159,6 +159,31 @@ def taxonomy_report(docs: list) -> tuple[dict, list]:
     return out, flags
 
 
+MISTAKE_MAX_SHARE = 0.40
+
+
+def remediation_report(docs: list) -> tuple[dict, list]:
+    """Coverage (docs carrying the remediation set / total, by section) and distributions of wrong-option mistake_type and gap_subskills; flags a
+    mistake_type above 40% of a section's wrong options."""
+    out, flags = {"coverage": {}, "mistake_type": {}, "gap_subskills": {}}, []
+    done = lambda d: bool(d.get("remediation") and d.get("explanation_v2") and d.get("gap_subskills") and (d.get("option_diagnostics") or d.get("common_wrong_answers")))  # noqa: E731
+    for sec in ("rw", "math", None):
+        ds = [d for d in docs if sec is None or d.get("section") == sec]
+        out["coverage"][sec or "all"] = {"with_remediation": sum(1 for d in ds if done(d)), "total": len(ds)}
+        if sec is None:
+            continue
+        mt = Counter()
+        for d in ds:
+            mt.update(x["mistake_type"] for x in (d.get("option_diagnostics") or {}).values() if isinstance(x, dict) and not x.get("is_correct") and x.get("mistake_type"))
+            mt.update(w["mistake_type"] for w in d.get("common_wrong_answers") or [] if isinstance(w, dict) and w.get("mistake_type"))
+        n = sum(mt.values())
+        out["mistake_type"][sec] = {"n": n, "counts": dict(mt.most_common())}
+        out["gap_subskills"][sec] = dict(Counter(g for d in ds for g in d.get("gap_subskills") or []).most_common())
+        if n >= MIN_SAMPLE and (top := mt.most_common(1)[0])[1] / n > MISTAKE_MAX_SHARE:
+            flags.append(f"mistake_type {top[0]} above {MISTAKE_MAX_SHARE:.0%} of {sec} wrong options ({top[1]}/{n})")
+    return out, flags
+
+
 def build_report(docs: Iterable[dict], now: Optional[datetime] = None, tz: str = TZ_NAME, latest: int = 20) -> dict:
     docs = list(docs)
     zone, note = _tz(tz)
@@ -199,6 +224,8 @@ def build_report(docs: Iterable[dict], now: Optional[datetime] = None, tz: str =
         if c:
             r[f"by_{key}"] = c
     r["taxonomy"], r["balance_flags"] = taxonomy_report(docs)
+    r["remediation"], rf = remediation_report(docs)
+    r["balance_flags"] += rf
     r["latest"] = [{"created": t.astimezone(zone).strftime("%Y-%m-%d %H:%M"), "section": d.get("section"), "domain": d.get("domain"),
                     "skill": d.get("skill"), "difficulty": d.get("difficulty"),
                     "stem": " ".join(str(d.get("stem") or "").split())[:90]}
@@ -227,6 +254,10 @@ def format_text(r: dict) -> str:
         b = e.get("balance") or {}
         out.append(f"  {f}: eksik {e['missing']}/{e['applies']}" + (f" | entropi {b['entropy']}" + (f" min/max {b['min_max']}" if b.get("min_max") is not None else "") if b.get("entropy") is not None else ""))
         out += [f"      {k}: {v}" for k, v in list(e["counts"].items())[:25]]
+    rm_ = r["remediation"]
+    out += ["", "[Remediation] kapsama: " + ", ".join(f"{k} {v['with_remediation']}/{v['total']}" for k, v in rm_["coverage"].items())]
+    for sec, v in rm_["mistake_type"].items():
+        out += [f"  mistake_type ({sec}, {v['n']} yanlış seçenek): {v['counts']}", f"  gap_subskills ({sec}): {dict(list(rm_['gap_subskills'][sec].items())[:15])}"]
     out += ["", "[Modül başına zorluk]"] + [f"  modül {m}: {v['counts']}" for m, v in r["taxonomy"]["difficulty_by_module"].items()]
     out += ["", "[DENGE UYARILARI]"] + ([f"  ! {x}" for x in r["balance_flags"]] or ["  yok"])
     out += ["", "[Son 30 gün]", "  " + (" ".join(f"{k[5:]}:{v}" for k, v in r["per_day_30"].items() if v) or "-"), "", "[Son eklenenler]"]

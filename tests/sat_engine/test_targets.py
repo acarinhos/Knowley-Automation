@@ -130,7 +130,7 @@ def test_old_scale_score_is_mapped_not_clamped(monkeypatch):
 
 def _run(tmp_path, **kw):
     kw = {"sections": ("rw",), "seed": 3, "limit": 2, "output_dir": tmp_path, "blueprints": [], "store": FakeStore(),
-          "checker": OriginalityChecker(refs=[]), "workers": 1, **kw}
+          "checker": OriginalityChecker(refs=[]), "workers": 1, "remediation": False, **kw}
     return session.run_session(**kw)
 
 

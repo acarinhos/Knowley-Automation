@@ -251,7 +251,7 @@ def test_session_adopts_imported_slots_and_cli_list_open(monkeypatch, tmp_path, 
     calls = []
     monkeypatch.setattr(llm, "generate_json", lambda *a, **k: calls.append(1) or {})
     r = session.run_session(sections=("rw",), seed=3, limit=1, output_dir=tmp_path, blueprints=[],
-                            store=SimpleNamespace(save_questions=lambda *a, **k: {}), checker=OriginalityChecker(refs=[]))
+                            store=SimpleNamespace(save_questions=lambda *a, **k: {}), checker=OriginalityChecker(refs=[]), remediation=False)
     assert not calls and r["ok"]
     monkeypatch.setattr(m, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(m, "open_slots", lambda s: session.open_slots(s, tmp_path, []))

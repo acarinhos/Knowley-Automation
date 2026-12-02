@@ -174,7 +174,8 @@ def existing_counts() -> dict:
 
 def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, dry_run=True,
                 output_dir: Path = OUTPUT_DIR, blueprints=None, store=None, checker=None, workers=10, progress=None,
-                existing_counts=None) -> dict:
+                existing_counts=None, remediation=True) -> dict:
+    from .. import remedy  # lazy: remedy imports pipeline.verify
     seed = random.SystemRandom().randrange(10**6) if seed is None else int(seed)
     sid = f"seed{seed}-{'-'.join(sections)}"
     out = Path(output_dir) / f"{sid}.json"
@@ -188,6 +189,31 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
         checker.add(q)
     report = {"session_id": sid, "seed": seed, "sections": {}, "failures": [], "rejections": Counter(), "ok": True, "resumed": bool(done)}
     lock = threading.Lock()  # guards checker, accepted, report counters and the output file
+    report["remediation"] = {"ok": 0, "failed": 0, "skipped": 0}
+    tried: set = set()  # items already attempted in this run: the resume pass never retries them
+
+    def remediate_q(q) -> None:
+        """Separate LLM pass on an ACCEPTED question; never blocks acceptance, never a rejection. Mutates q only on success."""
+        if not remediation:
+            return
+        if remedy.has_remediation(q):
+            with lock:
+                report["remediation"]["skipped"] += 1
+            return
+        errs: list = []
+        with lock:
+            tried.add(q.id)
+        try:
+            data = remedy.remediate(q, providers, errors=errs)
+            if data is not None:
+                remedy.attach(q, data)
+        except Exception as e:  # noqa: BLE001
+            data, errs = None, [_why(e)]
+        with lock:
+            report["remediation"]["ok" if data is not None else "failed"] += 1
+        progress.remediation(data is not None)
+        if data is None:
+            log.info("remediation failed for %s: %s", q.id, errs[:1])
 
     def sync():
         """Adopt questions written to the output file by other processes (the importer). Caller holds `lock`."""
@@ -235,6 +261,8 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
                 report["rejections"][why[:80]] += 1
             progress.event(s, "REJ", secs=time.monotonic() - t0, note=note or why)
             log.info("slot %s attempt %s rejected: %s", s.index, attempt + 1, why)
+        if q is not None:
+            remediate_q(q)  # outside the lock: it is an LLM call; q is still private to this worker
         with lock:
             if q is None:  # keep going: other slots must not be aborted; never pad with unverified items
                 report["failures"].append({"slot": s.index, "section": s.section, "skill": s.skill, "reason": why})
@@ -259,6 +287,15 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     with progress, ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for f in [ex.submit(work, s) for s in todo]:
             f.result()
+    if remediation:  # resume: accepted items (earlier runs, importer) still without remediation get their pass; those that have it are skipped
+        late = [accepted[i] for i in sorted(target_slots) if i in accepted and accepted[i].id not in tried and not remedy.has_remediation(accepted[i])]
+        if late:
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+                for f in [ex.submit(remediate_q, q) for q in late]:
+                    f.result()
+            with lock, file_lock(out):
+                sync()
+                write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
     new = [i for i in accepted if str(i) not in done and i in target_slots]  # resumed items stay as they are
     if new:
         from .balance import balance_positions
