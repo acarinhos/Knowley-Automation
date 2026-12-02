@@ -68,7 +68,63 @@ class AnswerLetterAndLeakTests(unittest.TestCase):
         self.assertIn("language_leak", codes(validate_question(d, "multiple_choice")[1]))
 
 
+class ConservativeLetterTests(unittest.TestCase):
+    def test_vitamin_c_and_not_clause(self):
+        from core.text_quality import explanation_letter_mismatch as m
+        opts = {"A": "Vitamin A", "B": "Vitamin B12", "C": "Vitamin C", "D": "Iron"}
+        self.assertIsNone(m({"explanation": "The answer is C.", "options": opts}, "D"))  # 'C' is a bare token of an option: unsure
+        plain = {"A": "Rome", "B": "Paris", "C": "Oslo", "D": "Bern"}
+        self.assertIsNone(m({"explanation": "The correct answer is D, not B.", "options": plain}, "D"))
+        self.assertIn("names option D", m({"explanation": "The correct answer is D, not B.", "options": plain}, "B"))
+
+
+class EnvSwitchTests(GroqOversizeTests):
+    def test_skip_can_be_disabled_and_limits_overridden(self):
+        m = self.manager()
+        with patch.dict("os.environ", {"GROQ_SKIP_OVERSIZE": "0"}):
+            m._call_groq("s" * 12000, "u" * 9000)
+        self.assertEqual(m.groq_client.chat.completions.with_raw_response.create.call_args_list[0].kwargs["model"], "qwen/qwen3.8-27b")
+        m.groq_client.chat.completions.with_raw_response.create.reset_mock()
+        with patch.dict("os.environ", {"GROQ_MODEL_ITPM_JSON": '{"qwen/qwen3.8-27b": 20000}'}):
+            m._call_groq("s" * 12000, "u" * 9000)
+        self.assertEqual(m.groq_client.chat.completions.with_raw_response.create.call_args_list[0].kwargs["model"], "qwen/qwen3.8-27b")
+        with patch.dict("os.environ", {"GROQ_MODEL_ITPM_JSON": "not json"}):
+            self.assertEqual(m._groq_itpm_limits()["qwen/qwen3.8-27b"], 7000)
+
+    def test_turkish_keyword_stays_severe(self):
+        d = doc()
+        d["translations"]["en"]["keyword"] = "Bu bir şey için ve olan"
+        self.assertIn("language_leak", codes(validate_question(d, "multiple_choice")[1]))
+
+
+class PickByFractionTests(unittest.TestCase):
+    def test_deterministic_and_count(self):
+        import random
+        from core.sheet_algorithm import _pick_by_fraction
+        random.seed(7)
+        a = _pick_by_fraction([0.9, 0.1, 0.0, 0.5, 1e-300], 2)
+        random.seed(7)
+        self.assertEqual(a, _pick_by_fraction([0.9, 0.1, 0.0, 0.5, 1e-300], 2))
+        self.assertEqual(len(a), 2)
+        self.assertNotIn(2, a)  # zero fraction never drawn
+
+
 class RepairTests(unittest.TestCase):
+    def test_trap_note_and_counter(self):
+        import logging
+        from core.generator import DISTRACTOR_REPAIRS
+        before = DISTRACTOR_REPAIRS["count"]
+        data = {"correct_answer": "A", "distractor_trap_note": "Many pick Lisbon because it is coastal.",
+                "translations": {"en": {"options": {"A": "Madrid", "B": "Porto", "C": "Lisbon", "D": "Seville"}}}}
+        with self.assertLogs(level="WARNING"):
+            repair_distractor_indices(data)
+        self.assertEqual(data["strongest_distractor_index"], 2)
+        self.assertNotEqual(data["weakest_distractor_index"], 2)
+        self.assertEqual(DISTRACTOR_REPAIRS["count"], before + 1)
+        valid = {"correct_answer": "A", "weakest_distractor_index": 1, "strongest_distractor_index": 2}
+        repair_distractor_indices(valid)  # nothing to fix: counter untouched
+        self.assertEqual(DISTRACTOR_REPAIRS["count"], before + 1)
+
     def test_difficulty_synonyms_normalised_unknown_kept(self):
         data = {"difficulty": "Medium", "difficulty_local": "Easy", "difficulty_global": "Hard",
                 "difficulty_profile": {"local": {"label": "Moderate"}, "global": {"label": "weird"}},

@@ -85,9 +85,13 @@ _LETTER_CLAIM = re.compile(
 
 def explanation_letter_mismatch(content: Mapping[str, Any], correct_letter: str) -> Optional[str]:
     """'The correct answer is A' in the explanation/hint while the key says B (pilot question 32)."""
+    options = content.get("options")
+    option_texts = [str(v) for v in options.values()] if isinstance(options, Mapping) else []
     for field in ("explanation", "hint"):
         for match in _LETTER_CLAIM.finditer(str(content.get(field) or "")):
-            if match.group(1) != correct_letter:
+            letter = match.group(1)
+            # "The answer is C" may be vitamin C / grade A: unsure -> do not reject when an option text contains that bare letter
+            if letter != correct_letter and not any(re.search(rf"\b{letter}\b", t) for t in option_texts):
                 return f"{field} names option {match.group(1)} but the key is {correct_letter}"
     return None
 

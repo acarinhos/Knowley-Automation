@@ -26,7 +26,7 @@ DIFFICULTY_LABELS = ("Kolay", "Orta", "Zor")
 _PLACEHOLDER = re.compile(r"_probe|lorem ipsum|(?-i:\bTODO\b|\bTBD\b)|\[placeholder\]|<(?:question|option|soru|se[cç]enek)[^>]*>", re.I)
 _TEMPLATE_BRACES = re.compile(r"\{\{|\}\}")  # soft only: LaTeX / set notation uses braces legitimately
 _TEXT_FIELDS = ("question", "explanation", "simplified_question")
-_INTERNAL_FIELDS = {"distractor_trap_note", "keyword"}
+_INTERNAL_FIELDS = {"distractor_trap_note"}
 
 
 class Issue(NamedTuple):
@@ -188,7 +188,7 @@ def validate_question(
         if not str(content.get("question") or "").strip():
             bad("empty_question", lang)
         if lang == "en" and lang_leak_check_enabled() and (leaks := language_leaks(content)):
-            # trap note / keyword are internal (never shown to players): a Turkish one alone must not cost the whole question
+            # the trap note is internal (never shown to players); keyword may be shown, so it stays severe: a Turkish one alone must not cost the whole question
             (warn if set(leaks) <= _INTERNAL_FIELDS else bad)("language_leak", f"en content looks Turkish: {leaks}")
         if lang == source and qtype != TRUE_FALSE and answer_key_check_enabled() and (mismatch := answer_key_mismatch(content, str(answer))):
             bad("answer_key_mismatch", f"{lang}: {mismatch}")

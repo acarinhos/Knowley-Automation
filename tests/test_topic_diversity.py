@@ -160,38 +160,53 @@ class HardTopicRejectTests(unittest.TestCase):
     def test_canon_variants(self):
         from core.topic_diversity import canon
         self.assertEqual(canon("Wings (1927 film)"), canon("wings"))
+        self.assertEqual(canon("Wings (1927)"), "wings")
+        self.assertEqual(canon("The Matrix (1999 film)"), "matrix")
         self.assertEqual(canon("The Jazz Singer"), canon("Jazz Singer"))
         self.assertEqual(canon("Galápagos"), canon("Galapagos"))
+        self.assertEqual(canon("São Paulo"), canon("Sao Paulo"))
         self.assertEqual(canon("Star-Wars!"), "star wars")
         self.assertNotEqual(canon("Star Wars"), canon("Star Trek"))
+        # same-name different entities stay apart: qualifier without a year is kept
+        self.assertNotEqual(canon("Mercury (planet)"), canon("Mercury (element)"))
+        self.assertNotEqual(canon("Paris (film)"), canon("Paris"))
+        self.assertNotEqual(canon("Paris (film)"), canon("Paris (1984 film)"))  # bare '(film)' is deliberately not a year qualifier
+        self.assertNotEqual(canon("The Who"), canon("Who"))
 
-    def test_recorded_variants_rejected_and_different_passes(self):
+    def test_recorded_entity_variants_rejected_answers_are_soft(self):
         t = TopicDiversityTracker()
-        t.record("Sanat", "Sinema", ["Wings", "Star Wars"])
-        for entity, answer in [("Wings (1927 film)", "Zzz film"), ("Oscar", "Wings"), (None, "star wars"),
-                               ("Hiroşima", "Star Wars"), ("Star Wars", "Star Wars")]:
+        t.record_question("Sanat", "Sinema", self.cand("Wings", "Rick Blaine"))  # recorded entity Wings, answer Rick Blaine
+        t.record("Sanat", "Sinema", ["Star Wars"])
+        for entity, answer in [("Wings (1927 film)", "Zzz film"), ("wings", "x1y"), ("Star Wars", "Star Wars")]:
             with self.assertRaises(DuplicateQuestionError, msg=(entity, answer)):
                 self.gate(t).check(self.cand(entity, answer), "en")
+        for entity, answer in [("Oscar", "Wings"), ("Casablanca", "Rick Blaine"), (None, "Wings"), ("Hiroşima", "Star Wars")]:
+            g = self.gate(t)  # answer-only matches / no clean entity: allowed (soft)
+            g.check(self.cand(entity, answer), "en")
+            g.release()
+        with patch.dict("os.environ", {"TOPIC_REJECT_ANSWER": "1"}):
+            with self.assertRaises(DuplicateQuestionError):
+                self.gate(t).check(self.cand("Oscar", "Wings"), "en")
         g = self.gate(t)
         g.check(self.cand("Casablanca", "Rick Blaine"), "en")
         g.commit("d", "questions")
         self.assertIn("Casablanca", t.recent("Sanat", "Sinema"))
 
-    def test_switch_off_and_turkish_entity_falls_to_answer(self):
+    def test_switch_off(self):
         t = TopicDiversityTracker()
         t.record("Sanat", "Sinema", ["Galapagos Islands"])
-        with self.assertRaises(DuplicateQuestionError):  # Turkish entity dropped, answer text used
-            self.gate(t).check(self.cand("Galápagos Adaları", "Galapagos Islands"), "en")
+        with self.assertRaises(DuplicateQuestionError):
+            self.gate(t).check(self.cand("Galápagos Islands", "Zzz"), "en")
         with patch.dict("os.environ", {"TOPIC_REJECT_RECORDED": "0"}):
-            self.gate(t).check(self.cand("Galápagos Adaları", "Galapagos Islands"), "en")
+            self.gate(t).check(self.cand("Galápagos Islands", "Zzz"), "en")
 
     def test_rejection_does_not_leak_reservations_and_concurrent_reserve(self):
         import threading
         t = TopicDiversityTracker()
         t.record("A", "B", ["Jaws"])
         with self.assertRaises(DuplicateQuestionError):
-            t.reserve("A", "B", "Fresh", "Jaws")
-        self.assertEqual(t.recent("A", "B"), ["Jaws"])  # "Fresh" was not left in flight
+            t.reserve("A", "B", "Jaws", "Fresh")
+        self.assertEqual(t.recent("A", "B"), ["Jaws"])  # nothing left in flight
         out, bar = [], threading.Barrier(5)
 
         def job():
@@ -205,6 +220,13 @@ class HardTopicRejectTests(unittest.TestCase):
         [x.start() for x in ts]
         [x.join() for x in ts]
         self.assertEqual(sorted(out), ["dup"] * 4 + ["ok"])
+
+    def test_unusable_answer_terms_are_not_reserved(self):
+        t = TopicDiversityTracker()
+        with patch.dict("os.environ", {"TOPIC_REJECT_ANSWER": "1"}):
+            tok = t.reserve("A", "B", "Casablanca", "1927", "Hi")
+            self.assertEqual(t._display[tok][1], ["casablanca"])
+            t.reserve("A", "B", "Other Film", "1927")  # numeric answer never collides
 
 
 if __name__ == "__main__":

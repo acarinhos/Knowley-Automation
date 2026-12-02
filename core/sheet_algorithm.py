@@ -9,6 +9,7 @@ olarak repoda tutulur.
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import unicodedata
@@ -101,7 +102,7 @@ def _pick_by_fraction(fractions: List[float], count: int) -> List[int]:
     """Indices of `count` leftover slots, drawn without replacement with probability proportional to each fraction.
     The old "largest remainder first" always chose the heaviest records, so small totals (e.g. 50 of 154 over 32 countries)
     collapsed onto the two top-weight subcategories (Temel Sinema / Temel Genel Kültür)."""
-    keyed = [(random.random() ** (1.0 / f), i) for i, f in enumerate(fractions) if f > 0]
+    keyed = [(math.log(1.0 - random.random()) / f, i) for i, f in enumerate(fractions) if f > 0]  # log(u)/f: same order as u**(1/f), no underflow
     keyed.sort(reverse=True)
     return [i for _, i in keyed[:max(0, count)]]
 

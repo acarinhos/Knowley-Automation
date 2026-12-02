@@ -809,7 +809,7 @@ def _run_generation(
                                     _consume_slot(algorithm_target)
                                     # Committed item must stop counting as in-flight now, else the next slot's block position is inflated until this thread's finally runs.
                                     reserved_targets[:] = [t for t in reserved_targets if t is not algorithm_target]
-                                    topic_tracker.record(primary_cat, target_sub, topic_terms(q_data))
+                                    topic_tracker.record_question(primary_cat, target_sub, q_data)
                                     produced_count += 1
                                     success_this_item = True
                                     preview = q_data.translations.get("tr") or next(iter(q_data.translations.values()))

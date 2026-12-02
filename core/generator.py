@@ -285,6 +285,22 @@ def _normalize_difficulty_labels(data: Dict[str, Any]) -> None:
                 node[field] = _tr_difficulty(node[field])
 
 
+DISTRACTOR_REPAIRS = {"count": 0}  # process-wide: how many payloads needed an index repair (surfaced in the warning log)
+
+
+def _options_named_in_trap_note(data: Dict[str, Any], candidates: List[int]) -> Optional[int]:
+    """Index of the single candidate wrong option whose text the distractor_trap_note explicitly mentions, else None."""
+    note = str(data.get("distractor_trap_note") or "").casefold()
+    translations = data.get("translations")
+    content = next((c for c in translations.values() if isinstance(c, dict)), {}) if isinstance(translations, dict) else {}
+    options = content.get("options") if isinstance(content, dict) else None
+    if not note or not isinstance(options, dict):
+        return None
+    named = [i for i in candidates if len(str(options.get("ABCD"[i]) or "").strip()) >= 3
+             and str(options.get("ABCD"[i])).strip().casefold() in note]
+    return named[0] if len(named) == 1 else None
+
+
 def repair_distractor_indices(data: Dict[str, Any]) -> None:
     """Weak models drop or botch weakest/strongest_distractor_index (43 rejected attempts in the 50-question pilot).
     Valid values are kept; letters/digit strings are converted; only missing/invalid ones are filled with a
@@ -309,12 +325,19 @@ def repair_distractor_indices(data: Dict[str, Any]) -> None:
     if weakest is not None and weakest == strongest:
         strongest = None
     spare = [i for i in wrong if i not in (weakest, strongest)]
+    if strongest is None:
+        mentioned = _options_named_in_trap_note(data, [i for i in spare if i != weakest])
+        if mentioned is not None:
+            strongest = mentioned
+            spare.remove(mentioned)
     if weakest is None:
         weakest = spare.pop(0)
     if strongest is None:
         strongest = spare.pop(-1)
     if (data.get("weakest_distractor_index"), data.get("strongest_distractor_index")) != (weakest, strongest):
-        logging.warning("weakest/strongest_distractor_index eksik/geçersizdi; varsayılan yanlış seçeneklerle dolduruldu: %s/%s", weakest, strongest)
+        DISTRACTOR_REPAIRS["count"] += 1
+        logging.warning("weakest/strongest_distractor_index eksik/geçersizdi; yanlış seçeneklerle dolduruldu: %s/%s (toplam onarım: %d)",
+                        weakest, strongest, DISTRACTOR_REPAIRS["count"])
     data["weakest_distractor_index"], data["strongest_distractor_index"] = weakest, strongest
 
 
