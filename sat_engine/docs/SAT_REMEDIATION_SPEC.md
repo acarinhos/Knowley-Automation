@@ -7,9 +7,9 @@ Goal: when a user answers wrong, show how to close the gap: what to study, which
 | field | type | notes |
 |---|---|---|
 | `gap_subskills` | list[str] 1-4 | abilities needed to solve it. math: ids of `math_topic`; rw: technique / grammar-rule ids of `skill` |
-| `option_diagnostics` | map A-D, mcq only | each `{is_correct: bool, mistake_type: id\|null, why_tempting: str<=220, gap_subskill: id\|null, fix: str<=220}`; exactly one `is_correct`, equal to `correct_answer`; `mistake_type`/`gap_subskill` are null only for the correct option |
+| `option_diagnostics` | map A-D, mcq only | (an option's `gap_subskill` may differ from `gap_subskills`: it names the specific prerequisite that wrong option reveals; for the user's weakness profile use the picked option's `gap_subskill` when a wrong option was chosen, else `gap_subskills`) each `{is_correct: bool, mistake_type: id\|null, why_tempting: str<=220, gap_subskill: id\|null, fix: str<=220}`; exactly one `is_correct`, equal to `correct_answer`; `mistake_type`/`gap_subskill` are null only for the correct option |
 | `common_wrong_answers` | list<=3, grid_in only | each `{value, mistake_type, why<=220, gap_subskill}`; `value` never equals `correct_answer` |
-| `remediation` | map | `{headline<=120, study_topics[1-3], techniques[<=4 ids or short phrases], practice_tip<=250, reading_suggestions: {areas[], example_authors_works[]} \| null}`; `reading_suggestions` only for rw (null for math) |
+| `remediation` | map | `{headline<=120, study_topics[1-3], techniques[<=4 ids or short phrases], practice_tip<=250, reading_suggestions: {areas[<=4], example_authors_works[<=6]} \| null}`; `reading_suggestions` only for rw (null for math) |
 | `explanation_v2` | map | `{key_idea<=200, steps[2-6 x <=200], common_trap<=200}`; the original `explanation` stays |
 
 Existing fields you will also use: `skill`, `domain`, `math_topic`, `passage_topic`, `difficulty_score` (1-7), `correct_answer`, `answer_type`.
@@ -33,7 +33,7 @@ Choosing the next practice question: filter by the top `gap_subskill` (`gap_subs
 ```json
 {"section": "math", "skill": "Linear functions", "math_topic": "slope", "answer_type": "grid_in", "correct_answer": "3", "difficulty_score": 3,
  "taxonomy_version": 3, "gap_subskills": ["compute_slope_from_two_points"],
- "common_wrong_answers": [{"value": "-3", "mistake_type": "sign_error", "why": "Subtracted the coordinates in opposite orders for x and y.", "gap_subskill": "compute_slope_from_two_points"}],
+ "common_wrong_answers": [{"value": "-3", "mistake_type": "sign_error", "why": "Computed (2 - 8)/(3 - 1) = -3 by subtracting the coordinates in opposite orders.", "gap_subskill": "compute_slope_from_two_points"}],
  "remediation": {"headline": "Practise finding slope from two points", "study_topics": ["Linear functions"], "techniques": ["compute_slope_from_two_points"],
    "practice_tip": "Label the points (x1, y1) and (x2, y2) first, then subtract in the same order on top and bottom.", "reading_suggestions": null},
  "explanation_v2": {"key_idea": "Slope is rise over run.", "steps": ["Pick two points.", "Compute (y2 - y1)/(x2 - x1)."], "common_trap": "Mixing the order of subtraction flips the sign."}}

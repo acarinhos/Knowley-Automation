@@ -24,7 +24,7 @@ PLAN_VERSION, KIND = 1, "remediation"
 KEYS = tx.REMEDIATION_FIELDS
 ALLOWED = (*KEYS, "taxonomy_version")
 _SELECT = ["section", "tur", "module", "difficulty", "domain", "skill", "passage", "stem", "options", "answer_type", "correct_answer", "explanation", "visual.spec",
-           "passage_topic", "stem_form", "math_topic", "difficulty_score", "taxonomy_version", *KEYS]
+           "passage_topic", "stem_form", "math_topic", "difficulty_score", "taxonomy_version", "meta.provider", "meta.model", *KEYS]  # meta.*: verify.exclusions() keeps judge != generator
 
 
 def _required(v: dict) -> tuple[str, ...]:
@@ -73,7 +73,7 @@ def _obj(plan: dict, rows: dict, failures: list, c: dict) -> dict:
 
 
 def backfill_remediation(dry_run: bool = True, db=None, limit: Optional[int] = None, ids: Optional[list] = None, plan_out=None, providers=None,
-                         remediate=None, workers: int = 6, retry_rounds: int = 2, backoff_s: float = 60, progress=print) -> dict:
+                         remediate=None, force_plan_overwrite: bool = False, workers: int = 6, retry_rounds: int = 2, backoff_s: float = 60, progress=print) -> dict:
     """Read-only on Firestore. One remediation LLM call per doc missing any of the five keys; writes only the plan file.
     Docs failing validation/consistency are listed under `failures` (not planned). LLM-exhaustion failures are retried `retry_rounds` times after `backoff_s`."""
     _check_collection(FIRESTORE_COLLECTION)
@@ -90,6 +90,9 @@ def backfill_remediation(dry_run: bool = True, db=None, limit: Optional[int] = N
     plan, failures, lock = {}, {}, threading.Lock()
     c = {"total": len(rows), "needed": len(todo), "check_failed": 0}
     out = Path(plan_out) if plan_out else PLAN_FILE
+    if out.exists() and not force_plan_overwrite:  # never clobber a reviewed plan
+        out = out.with_name(f"{out.stem}.{datetime.now().strftime('%Y%m%d_%H%M%S')}{out.suffix}")
+        progress(f"remediation backfill: plan file exists, writing {out} instead (use --force-plan-overwrite to replace)")
 
     def one(i):
         v, errs, st = rows[i], [], {}
@@ -131,6 +134,26 @@ def backfill_remediation(dry_run: bool = True, db=None, limit: Optional[int] = N
     _write_plan(out, obj)
     return {"dry_run": True, "plan_file": str(out), "updated": 0, **{k: obj["summary"][k] for k in ("total", "needed", "to_update", "failed", "per_field", "coverage_before",
                                                                                                     "coverage_after", "check_failed", "mistake_types", "gap_subskills")}, "failures": fl}
+
+
+def merge_plans(paths, plan_out) -> dict:
+    """Union of the updates of several plans (later file wins per doc id); summary recomputed (counts, per_field, failures dropped for merged ids)."""
+    objs = [json.loads(Path(p).read_text(encoding="utf-8")) for p in paths]
+    if any(not isinstance(o, dict) or o.get("kind") != KIND or not isinstance(o.get("updates"), dict) for o in objs):
+        raise ValueError("merge-plans: every input must be a remediation plan")
+    if len({o.get("plan_version") for o in objs}) != 1 or objs[0]["plan_version"] != PLAN_VERSION:
+        raise ValueError("merge-plans: mismatched plan_version")
+    ups = {}
+    for o in objs:
+        ups.update(o["updates"])
+    ups = dict(sorted(ups.items()))
+    fails = {f["id"]: f for o in objs for f in o["summary"].get("failures", []) if f["id"] not in ups}
+    last = objs[-1]["summary"]
+    summ = {"total": last.get("total"), "needed": last.get("needed"), "to_update": len(ups), "failed": len(fails),
+            "per_field": dict(Counter(k for u in ups.values() for k in u)), "failures": list(fails.values()), "merged_from": [str(p) for p in paths]}
+    out = {"plan_version": PLAN_VERSION, "kind": KIND, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "summary": summ, "updates": ups}
+    _write_plan(Path(plan_out), out)
+    return summ
 
 
 def apply_remediation_plan(plan_in, dry_run: bool = True, db=None, progress=print) -> dict:
@@ -175,5 +198,5 @@ def apply_remediation_plan(plan_in, dry_run: bool = True, db=None, progress=prin
     if dry_run or not is_truthy(get_env(WRITES_ENV)):
         return c
     c["dry_run"] = False
-    _commit_updates(db, {i: cur[i][0] for i in todo}, todo, c, progress)
+    _commit_updates(db, {i: cur[i][0] for i in todo}, todo, c, progress, label="remediation backfill")
     return c

@@ -375,7 +375,7 @@ source: official = a College Board category | official-scale = follows the offic
 | simplify_radicals | math / Equivalent expressions / exponents_radicals | ours | pull perfect-square factors out of a root |  |
 | rational_exponents_as_radicals | math / Equivalent expressions / exponents_radicals | ours | convert x^(m/n) to a root and a power |  |
 | cancel_common_factors_only | math / Equivalent expressions / rational_expressions | ours | factor first, then cancel whole factors rather than terms |  |
-| add_rational_expressions_with_common_denominator | math / Equivalent expressions / rational_expressions | ours | find a common denominator before adding |  |
+| add_rational_expressions_with_common_denominator | math / Equivalent expressions / rational_expressions | ours | add expressions that already share a denominator by combining the numerators over it |  |
 | rewrite_rational_expression_as_quotient_plus_remainder | math / Equivalent expressions / rational_expressions | ours | divide to expose the equivalent form |  |
 | identify_excluded_values | math / Equivalent expressions / rational_expressions | ours | find the inputs that make a denominator zero |  |
 | solve_quadratic_by_factoring | math / Nonlinear equations in one variable and systems of equations in two variables / quadratics | ours | set to zero, factor, and use the zero-product property |  |
@@ -442,7 +442,7 @@ source: official = a College Board category | official-scale = follows the offic
 | compare_percentages_across_groups | math / Percentages / percent_tables | ours | compare shares, not raw counts |  |
 | compute_mean | math / One-variable data: distributions and measures of center and spread / mean_median | ours | add values and divide by the count |  |
 | find_median_of_ordered_data | math / One-variable data: distributions and measures of center and spread / mean_median | ours | order the data first and handle an even count |  |
-| identify_mode_and_its_limits | math / One-variable data: distributions and measures of center and spread / mean_median | ours | find the most frequent value |  |
+| identify_mode_and_its_limits | math / One-variable data: distributions and measures of center and spread / mean_median | ours | find the most frequent value and know it may be absent, repeated or not central |  |
 | find_missing_value_for_target_mean | math / One-variable data: distributions and measures of center and spread / mean_median | ours | use the total implied by the target mean |  |
 | compute_range | math / One-variable data: distributions and measures of center and spread / spread | ours | subtract the minimum from the maximum |  |
 | compare_standard_deviation_by_spread | math / One-variable data: distributions and measures of center and spread / spread | ours | judge which data set is more spread out around its mean |  |
@@ -468,7 +468,7 @@ source: official = a College Board category | official-scale = follows the offic
 | compare_prediction_with_observed_value | math / Two-variable data: models and scatterplots / model_prediction | ours | compute the gap between model and data |  |
 | recognize_linear_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see a constant difference in equal steps |  |
 | recognize_exponential_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see a constant ratio in equal steps |  |
-| recognize_quadratic_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see changing differences and a curved turn |  |
+| recognize_quadratic_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see constant second differences (the differences themselves change by the same amount) |  |
 | match_model_type_to_table_or_graph | math / Two-variable data: models and scatterplots / model_choice | ours | pick linear, quadratic or exponential from data |  |
 | favorable_over_total_outcomes | math / Probability and conditional probability / simple_probability | ours | divide favorable outcomes by all outcomes |  |
 | use_complement_rule | math / Probability and conditional probability / simple_probability | ours | use 1 - P(event) when it is easier |  |

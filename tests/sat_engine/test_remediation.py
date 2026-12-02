@@ -61,6 +61,33 @@ def test_vocab_integrity():
     assert not re.search(r"https?://|www\.", repr(rm.READING_SUGGESTIONS))
 
 
+def test_descriptions_nonempty_and_unique():
+    groups = [v for ts in rm.MATH_SUBSKILLS.values() for v in ts.values()] + list(rm.RW_TECHNIQUES.values()) + list(rm.RW_SUBSKILLS.values())
+    ds = [v.desc.strip().lower() for vs in groups for v in vs]
+    assert all(len(d) > 12 for d in ds) and len(ds) == len(set(ds))
+    for vs in rm.MISTAKE_TYPES.values():
+        assert len({v.desc for v in vs}) == len(vs)
+    d = {v.id: v.desc for vs in groups for v in vs}
+    assert "second differences" in d["recognize_quadratic_pattern"] and "constant" in d["recognize_quadratic_pattern"]
+    assert "share a denominator" in d["add_rational_expressions_with_common_denominator"] and "numerators" in d["add_rational_expressions_with_common_denominator"]
+
+
+def test_spec_json_examples_validate():
+    import json
+    from pathlib import Path
+    from sat_engine import remedy
+    txt = (Path(remedy.__file__).parent / "docs" / "SAT_REMEDIATION_SPEC.md").read_text(encoding="utf-8")
+    ex = [json.loads(b) for b in re.findall(r"```json\n(.*?)\n```", txt, re.S)]
+    assert len(ex) == 2 and "areas[<=4]" in txt and "example_authors_works[<=6]" in txt and "may differ from `gap_subskills`" in txt
+    base = {"module": 1, "difficulty": "easy", "explanation": "e", "stem": "s"}
+    drop = lambda e: {k: v for k, v in e.items() if k != "taxonomy_version"}  # noqa: E731
+    g = SATQuestion.model_validate({**base, "id": "g", "domain": "Algebra", **drop(ex[0])})
+    r = SATQuestion.model_validate({**base, "id": "r", "domain": "Craft and Structure", "passage": "p " * 20, "options": {"A": "furious", "B": "tranquil", "C": "bustling", "D": "ancient"}, **drop(ex[1])})
+    assert g.common_wrong_answers and r.option_diagnostics["B"].is_correct
+    from sat_engine import remedy as R2
+    assert not R2._language_problems(ex) and R2.check_remediation(g, {k: ex[0][k] for k in R2._KEYS if k in ex[0]}) == []
+
+
 def test_good_data_accepted_and_version_bumped():
     q, m = rw(**GOOD_RW), mt(**GOOD_MATH)
     assert q.taxonomy_version == 3 and m.taxonomy_version == 3

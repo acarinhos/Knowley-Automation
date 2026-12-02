@@ -144,7 +144,7 @@ simplify_radicals: pull perfect-square factors out of a root
 rational_exponents_as_radicals: convert x^(m/n) to a root and a power""",
         "rational_expressions": """
 cancel_common_factors_only: factor first, then cancel whole factors rather than terms
-add_rational_expressions_with_common_denominator: find a common denominator before adding
+add_rational_expressions_with_common_denominator: add expressions that already share a denominator by combining the numerators over it
 rewrite_rational_expression_as_quotient_plus_remainder: divide to expose the equivalent form
 identify_excluded_values: find the inputs that make a denominator zero""",
     },
@@ -238,7 +238,7 @@ compare_percentages_across_groups: compare shares, not raw counts""",
         "mean_median": """
 compute_mean: add values and divide by the count
 find_median_of_ordered_data: order the data first and handle an even count
-identify_mode_and_its_limits: find the most frequent value
+identify_mode_and_its_limits: find the most frequent value and know it may be absent, repeated or not central
 find_missing_value_for_target_mean: use the total implied by the target mean""",
         "spread": """
 compute_range: subtract the minimum from the maximum
@@ -273,7 +273,7 @@ compare_prediction_with_observed_value: compute the gap between model and data""
         "model_choice": """
 recognize_linear_pattern: see a constant difference in equal steps
 recognize_exponential_pattern: see a constant ratio in equal steps
-recognize_quadratic_pattern: see changing differences and a curved turn
+recognize_quadratic_pattern: see constant second differences (the differences themselves change by the same amount)
 match_model_type_to_table_or_graph: pick linear, quadratic or exponential from data""",
     },
     "Probability and conditional probability": {

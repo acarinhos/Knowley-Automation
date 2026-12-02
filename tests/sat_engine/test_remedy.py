@@ -24,11 +24,14 @@ GRID = dict(id="g1", section="math", module=1, difficulty="easy", domain="Algebr
 
 
 def diag(q, **over):
-    wrong = {"A": ("word_connotation_confusion", "match_connotation_and_tone", "furious is far too harsh for the calm scene described", "Test each option in the sentence."),
-             "C": ("ignored_context", "use_surrounding_clues", "bustling ignores the quiet deck mentioned in the passage", "Reread the clue sentence first."),
-             "D": ("wrong_inference", "substitute_each_option", "ancient sounds fitting but the text never speaks of age", "Choose only what the text supports.")}
-    return {k: ({"is_correct": True, "mistake_type": None, "why_tempting": "Fits the calm scene.", "gap_subskill": None, "fix": "Predict first."} if k == q.correct_answer else
+    wrong = {"A": ("word_connotation_confusion", "match_connotation_and_tone", "furious is far too harsh for the calm scene described", "Test each option inside the full sentence before deciding."),
+             "C": ("ignored_context", "use_surrounding_clues", "bustling ignores the quiet deck mentioned in the passage", "Reread the clue sentence and underline the contrast word."),
+             "D": ("wrong_inference", "substitute_each_option", "ancient sounds fitting but the text never speaks of age", "Choose only the idea that the text itself supports.")}
+    return {k: ({"is_correct": True, "mistake_type": None, "why_tempting": "Fits the calm scene described in the passage.", "gap_subskill": None, "fix": "Predict a fitting word first, then compare."} if k == q.correct_answer else
                 {"is_correct": False, "mistake_type": wrong[k][0], "why_tempting": wrong[k][2], "gap_subskill": wrong[k][1], "fix": wrong[k][3]}) for k in "ABCD"}
+
+
+FIX = {"A": "Subtract 3 first and only then divide both sides by 2.", "B": "Undo the plus 3 by subtracting, never by adding it again.", "D": "Keep the sign of 11 - 3 positive before dividing by two."}
 
 
 def good(q):
@@ -44,9 +47,9 @@ def good(q):
     d = {"A": ("arithmetic_slip", "Added 3 to 11 getting 14 then halved wrongly to 7 instead of subtracting"), "B": ("setup_error", "Forgot to divide: 14 is 11 + 3, not (11 - 3) / 2"),
          "D": ("sign_error", "Moved 3 across with a sign slip then got -8 / 2 = -4 for x")}
     return {**base, "gap_subskills": ["isolate_variable_with_inverse_operations"], "remediation": rem,
-            "option_diagnostics": {k: ({"is_correct": True, "mistake_type": None, "why_tempting": "Correct.", "gap_subskill": None, "fix": "Check by substitution."} if k == "C" else
+            "option_diagnostics": {k: ({"is_correct": True, "mistake_type": None, "why_tempting": "Correct.", "gap_subskill": None, "fix": "Check the result by substitution."} if k == "C" else
                                        {"is_correct": False, "mistake_type": d[k][0], "why_tempting": d[k][1], "gap_subskill": "isolate_variable_with_inverse_operations",
-                                        "fix": f"Redo the steps and test {k} by substitution."}) for k in "ABCD"}}
+                                        "fix": FIX[k]}) for k in "ABCD"}}
 
 
 def q_of(d):
@@ -128,7 +131,7 @@ def test_check_remediation_rejects_generic_copied_and_wrong_math():
     m2 = q_of({**MCQ, "options": {"A": "4.0", "B": "14", "C": "4", "D": "-4"}})  # A equals the key numerically
     assert any("equals the correct value" in x for x in _mut(m2, lambda d: d["option_diagnostics"]["A"].update(why_tempting="4.0 is 4, so this one is secretly right too")) )
     assert any("distinct" in x for x in _mut(g, lambda d: d["common_wrong_answers"][0].update(value="3.0")))
-    assert any("numbers" in x for x in _mut(g, lambda d: d["common_wrong_answers"][0].update(why="Made a sign mistake somewhere in the work")))
+    assert any("arithmetic" in x for x in _mut(g, lambda d: d["common_wrong_answers"][0].update(why="Made a sign mistake somewhere in the work of the slope")))
     assert any("keys" in x for x in _mut(q, lambda d: d["option_diagnostics"].pop("D")))
 
 
@@ -318,3 +321,83 @@ def test_cli_backfill_remediation(monkeypatch, tmp_path, capsys):
     bad = tmp_path / "bad.json"
     bad.write_text("[]", encoding="utf-8")
     assert main(["--backfill-remediation", "--plan-in", str(bad)]) == 1
+
+
+# ---------------------------------------------------------------- review hardening
+def test_tightened_gates_language_similarity_and_grid_value():
+    q, m, g = q_of(RWQ), q_of(MCQ), q_of(GRID)
+    assert any("too short" in x for x in _mut(q, lambda d: d["option_diagnostics"]["A"].update(fix="Test each option in the sentence.")))  # 33 chars < 40
+    near = lambda d: d["option_diagnostics"]["C"].update(why_tempting=d["option_diagnostics"]["A"]["why_tempting"].replace("furious", "bustling") + "!")
+    assert any("copies" in x for x in _mut(q, near))
+    assert any("fix copies" in x for x in _mut(q, lambda d: d["option_diagnostics"]["C"].update(fix=d["option_diagnostics"]["A"]["fix"] + " now")))
+    for bad in ("see http://x.org for the furious reading of this passage", "see www.example.com for the furious reading of this one",
+                "furious is far too harsh ç for the calm scene described", "furious is too harsh 中 for the calm scene described in it",
+                "furious is far too harsh ı for the calm scene described"):
+        assert any("English" in x or "URL" in x for x in _mut(q, lambda d: d["option_diagnostics"]["A"].update(why_tempting=bad))), bad
+    assert not _mut(m, lambda d: d["explanation_v2"].update(key_idea="Use π and 2 x 3 = 6"))  # Greek math symbols stay legal
+    assert _mut(g, lambda d: d["explanation_v2"].update(common_trap="ş"))
+    assert any("arithmetic" in x for x in _mut(g, lambda d: d["common_wrong_answers"][0].update(why="Mixed up the order of the points in the slope formula")))
+    assert not _mut(g, lambda d: d["common_wrong_answers"][0].update(why="The value -3 appears when the point order is swapped in one place"))
+    assert not _mut(g, lambda d: d["common_wrong_answers"][0].update(why="Computed 2 - 8 over 3 - 1 and flipped the order of the points"))
+
+
+def test_select_has_meta_and_judge_excludes_generator(monkeypatch, tmp_path):
+    assert {"meta.provider", "meta.model"} <= set(B._SELECT)
+    q = q_of({**RWQ, "meta": {"provider": "gemini"}})
+    seen = {}
+    monkeypatch.setattr(llm, "generate_json", lambda p, s=None, **k: (seen.update(k), good(q))[1])
+    assert R.remediate(q) and seen["exclude"] == ["gemini"]
+
+
+def test_plan_out_never_overwritten_and_force(monkeypatch, tmp_path):
+    fake_rem.ok_g = True
+    out, msgs = tmp_path / "plan.json", []
+    out.write_text('{"keep": 1}', encoding="utf-8")
+    r = B.backfill_remediation(db=_db(), plan_out=out, remediate=fake_rem, ids=["m1"], progress=msgs.append)
+    assert json.loads(out.read_text(encoding="utf-8")) == {"keep": 1} and r["plan_file"] != str(out) and r["to_update"] == 1  # subset ids -> standalone plan
+    assert any("--force-plan-overwrite" in m for m in msgs) and json.loads(open(r["plan_file"], encoding="utf-8").read())["summary"]["total"] == 1
+    B.backfill_remediation(db=_db(), plan_out=out, remediate=fake_rem, ids=["m1"], force_plan_overwrite=True, progress=lambda m: None)
+    assert json.loads(out.read_text(encoding="utf-8"))["kind"] == "remediation"
+
+
+def test_merge_plans_union_later_wins_and_version_check(tmp_path, capsys):
+    def mk(name, ups, fails=(), ver=1):
+        p = tmp_path / name
+        p.write_text(json.dumps({"plan_version": ver, "kind": "remediation", "summary": {"total": 5, "needed": 3, "failures": [{"id": f, "reason": "x"} for f in fails]}, "updates": ups}), encoding="utf-8")
+        return p
+    a = mk("a.json", {"x": {"gap_subskills": ["a"]}, "y": {"gap_subskills": ["old"]}}, fails=["z"])
+    b = mk("b.json", {"y": {"gap_subskills": ["new"]}, "z": {"remediation": {}}})
+    out = tmp_path / "c.json"
+    s = B.merge_plans([a, b], out)
+    c = json.loads(out.read_text(encoding="utf-8"))
+    assert set(c["updates"]) == {"x", "y", "z"} and c["updates"]["y"]["gap_subskills"] == ["new"] and s["to_update"] == 3 and s["failed"] == 0 and c["summary"]["to_update"] == 3
+    with pytest.raises(ValueError):
+        B.merge_plans([a, mk("v2.json", {}, ver=2)], tmp_path / "d.json")
+    assert main(["--merge-plans", str(a), str(b), "--plan-out", str(tmp_path / "e.json")]) == 0 and "merge-plans" in capsys.readouterr().out
+    assert main(["--merge-plans", str(a), str(b)]) == 1
+
+
+def test_apply_skips_stale_plan_against_live_doc(monkeypatch, tmp_path):
+    p = _real_plan(tmp_path, monkeypatch)
+    db = _db()
+    db.docs["r1"]["correct_answer"] = "A"  # live doc changed after the plan was made
+    r = B.apply_remediation_plan(p, db=db)
+    assert r["invalid"] == 1 and r["invalid_docs"][0]["id"] == "r1" and r["to_update"] == 2
+
+
+def test_commit_progress_says_remediation_backfill(monkeypatch, tmp_path):
+    monkeypatch.setenv(store.WRITES_ENV, "1")
+    msgs = []
+    B.apply_remediation_plan(_real_plan(tmp_path, monkeypatch), dry_run=False, db=_db(), progress=msgs.append)
+    assert msgs and all("remediation backfill" in m for m in msgs)
+
+
+def test_error_message_has_no_doubled_prefix(monkeypatch, tmp_path):
+    q = q_of(RWQ)
+    bad = good(q)
+    bad["option_diagnostics"]["A"]["why_tempting"] = "wrong answer"
+    monkeypatch.setattr(llm, "generate_json", lambda *a, **k: bad)
+    errs = []
+    assert R.remediate(q, errors=errs) is None and not errs[0].startswith("ValueError") and "consistency check" in errs[0]
+    r = B.backfill_remediation(db=_db(), plan_out=tmp_path / "q.json", ids=["r1"], retry_rounds=0, progress=lambda m: None)
+    assert r["failures"] and "ValueError: ValueError" not in r["failures"][0]["reason"]

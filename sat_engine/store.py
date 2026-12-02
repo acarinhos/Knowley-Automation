@@ -176,7 +176,7 @@ def _write_plan(out: Path, obj: dict) -> None:
     tmp.replace(out)  # atomic: a crash never leaves a half-written plan
 
 
-def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
+def _commit_updates(db, refs: dict, plan: dict, c: dict, progress, label: str = "taxonomy backfill") -> None:
     items = list(plan.items())
     for i in range(0, len(items), 400):
         chunk = items[i:i + 400]
@@ -187,7 +187,7 @@ def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
             batch.commit()
             c["updated"] += len(chunk)
         except Exception as e:  # noqa: BLE001  (a batch is atomic: nothing of it was written -> retry doc by doc so one bad doc costs one doc)
-            progress(f"taxonomy backfill: batch failed ({type(e).__name__}); retrying its {len(chunk)} docs one by one")
+            progress(f"{label}: batch failed ({type(e).__name__}); retrying its {len(chunk)} docs one by one")
             for k, u in chunk:
                 try:
                     refs[k].update(u)
@@ -195,7 +195,7 @@ def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
                 except Exception:  # noqa: BLE001  (e.g. NotFound: deleted meanwhile)
                     c["failed"] += 1
                     c["failed_ids"].append(k)
-        progress(f"taxonomy backfill: {c['updated']}/{len(items)} written, {c['failed']} failed")
+        progress(f"{label}: {c['updated']}/{len(items)} written, {c['failed']} failed")
 
 
 def _valid(k: str, x, v: dict) -> bool:

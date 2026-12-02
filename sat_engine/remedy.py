@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from difflib import SequenceMatcher
 
 from pydantic import ValidationError
@@ -16,9 +17,11 @@ from .pipeline import verify
 
 SYSTEM = "You are an expert SAT tutor writing diagnostic feedback. Answer with JSON only, using exactly the allowed ids."
 TRIES = 3  # first attempt + 2 retries with the validation error fed back
-MIN_TEXT = 25
+MIN_TEXT = 40
+SIM = 0.80  # cross-option similarity above this = copied diagnosis
 _NUM = re.compile(r"-?\d+(?:\.\d+)?(?:/\d+)?")
 _WORD = re.compile(r"[a-z][a-z'-]{3,}")
+_ARITH = re.compile(r"\d\s*(?:[-+*/x×÷^=]|−)\s*\d|\d\s*(?:times|plus|minus|divided by)\s*\d")
 _KEYS = ("gap_subskills", "option_diagnostics", "common_wrong_answers", "remediation", "explanation_v2")
 
 
@@ -33,6 +36,30 @@ def _vocab(q) -> tuple[list, list]:
     else:
         vs = rm.RW_TECHNIQUES.get(q.skill, []) + rm.RW_SUBSKILLS.get(q.skill, [])
     return vs, rm.MISTAKE_TYPES[q.section]
+
+
+def _strings(x):
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            yield from _strings(v)
+
+
+def _language_problems(data) -> list[str]:
+    """English-only, no-URL rule enforced in code on every free-text field."""
+    txt = " ".join(_strings(data))
+    p = []
+    if re.search(r"https?:|www\.|://", txt, re.I):
+        p.append("no URLs allowed")
+    if re.search(r"[çğıİöşüÇĞÖŞÜ]", txt):
+        p.append("English only: Turkish characters found")
+    if any(c.isalpha() and not unicodedata.name(c, "").startswith(("LATIN", "GREEK")) for c in txt):  # Greek letters stay legal as math symbols
+        p.append("English only: non-Latin script found")
+    return p
 
 
 def build_prompt(q, feedback: str | None = None) -> str:
@@ -84,6 +111,11 @@ def _mentions(opt: str, text: str, math: bool) -> bool:
     return any(re.search(rf"\b{re.escape(w)}\b", t) for w in _WORD.findall(o)) or not _WORD.findall(o)  # option has no content word (e.g. "was"): only the substring test applies
 
 
+def _similar(a, b) -> bool:
+    a, b = _norm(a), _norm(b)
+    return a == b or SequenceMatcher(None, a, b).ratio() > SIM
+
+
 def check_remediation(q, data: dict) -> list[str]:
     """Deterministic consistency problems of `data` (the five fields, plain dict) for question `q`; [] = consistent. Assumes schema-valid shapes."""
     p, math = [], q.section == "math"
@@ -112,16 +144,16 @@ def check_remediation(q, data: dict) -> list[str]:
                 wt, fx = v.get("why_tempting") or "", v.get("fix") or ""
                 if math and verify.to_number(q.options[k]) is not None and verify.same_number(q.options[k], key_val):
                     p.append(f"option {k} equals the correct value but is marked wrong")
-                if len(wt.strip()) < MIN_TEXT or len(fx.strip()) < 10:
-                    p.append(f"option {k}: diagnosis too short/generic (min {MIN_TEXT} chars for why_tempting)")
+                if len(wt.strip()) < MIN_TEXT or len(fx.strip()) < MIN_TEXT:
+                    p.append(f"option {k}: diagnosis too short/generic (min {MIN_TEXT} chars for why_tempting and fix)")
                 elif not _mentions(q.options[k], wt + " " + fx, math):
                     p.append(f"option {k}: why_tempting must mention the option's content or value ({q.options[k][:40]!r}) and the concrete wrong reasoning")
-                if any(_norm(wt) == _norm(s) or SequenceMatcher(None, _norm(wt), _norm(s)).ratio() > 0.9 for s in seen):
+                if any(_similar(wt, s) for s in seen):
                     p.append(f"option {k}: why_tempting copies another option's diagnosis")
-                if _norm(fx) in fixes:
+                if any(_similar(fx, s) for s in fixes):
                     p.append(f"option {k}: fix copies another option's fix")
                 seen.append(wt)
-                fixes.append(_norm(fx))
+                fixes.append(fx)
     else:
         if od:
             p.append("option_diagnostics is for mcq only")
@@ -131,9 +163,10 @@ def check_remediation(q, data: dict) -> list[str]:
         if len(set(vals)) != len(vals) or any(verify.same_number(x, q.correct_answer) for x in vals):
             p.append("common_wrong_answers values must be distinct and different from the correct answer")
         for w in cw or []:
-            t = w.get("why") or ""
-            if len(t.strip()) < MIN_TEXT or not (str(w.get("value")) in t or _NUM.search(t)):
-                p.append(f"wrong answer {w.get('value')}: why must name the concrete slip with numbers (min {MIN_TEXT} chars)")
+            t, val = w.get("why") or "", str(w.get("value")).strip()
+            if len(t.strip()) < MIN_TEXT or not (val.replace(",", "") in t.replace(",", "") or _ARITH.search(t)):
+                p.append(f"wrong answer {val}: why must mention that value or the arithmetic that yields it (min {MIN_TEXT} chars)")
+    p += _language_problems(data)
     r = data.get("remediation") or {}
     rs = r.get("reading_suggestions")
     if math and rs:
@@ -196,7 +229,7 @@ def remediate(question, providers=None, errors: list | None = None, stats: dict 
             break
         except (ValidationError, ValueError) as e:
             last = (("schema: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg'][:80]}" for x in e.errors()[:4])) if isinstance(e, ValidationError)
-                    else f"{type(e).__name__}: {str(e)[:300]}")
+                    else (str(e)[:300] if type(e) is ValueError else f"{type(e).__name__}: {str(e)[:300]}"))
             fb = last
         except Exception as e:  # noqa: BLE001
             last = f"{type(e).__name__}: {str(e)[:200]}"

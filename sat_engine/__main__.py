@@ -35,6 +35,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ids", help="with --backfill-taxonomy/--backfill-remediation: comma list of document ids")
     ap.add_argument("--plan-out", help="with --backfill-taxonomy/--backfill-remediation: plan file (default sat_engine/output/taxonomy_backfill_plan.json)")
     ap.add_argument("--plan-in", help="with --backfill-taxonomy/--backfill-remediation: apply this reviewed plan file exactly (no LLM; still dry run unless --save + env flag)")
+    ap.add_argument("--force-plan-overwrite", action="store_true", help="with --backfill-remediation: overwrite an existing --plan-out file (default: write a timestamped sibling)")
+    ap.add_argument("--merge-plans", nargs="+", metavar="PLAN", help="with --backfill-remediation --plan-out C.json: union of remediation plans (later file wins per doc id)")
     ap.add_argument("--backfill-remediation", action="store_true", help="add gap_subskills/option_diagnostics/remediation/explanation_v2 to existing docs: LLM plan (read-only, --limit/--ids/--plan-out) or `--plan-in PATH [--save]` (no LLM; writes need the env flag)")
     ap.add_argument("--remediation", action=argparse.BooleanOptionalAction, default=True, help="generation: one extra LLM pass per accepted question producing the remediation fields (never blocks acceptance)")
     ap.add_argument("--migrate-taxonomy-v2", action="store_true", help="migrate old docs to taxonomy v2 (1-7 difficulty_score, order_in_module): plan only unless --plan-in PATH --save + env flag")
@@ -114,9 +116,16 @@ def _dispatch(a, ap, providers) -> int:
             print(f"migrate-taxonomy-v2 failed/refused: {type(e).__name__}: {str(e)[:200]}")
             return 1
         return 0
-    if a.backfill_remediation:  # update-only, add-only; never reaches run_session
-        from .remedy_backfill import apply_remediation_plan, backfill_remediation
+    if a.backfill_remediation or a.merge_plans:  # update-only, add-only; never reaches run_session
+        from .remedy_backfill import apply_remediation_plan, backfill_remediation, merge_plans
         try:
+            if a.merge_plans:
+                if not a.plan_out:
+                    print("backfill-remediation --merge-plans needs --plan-out")
+                    return 1
+                r = merge_plans(a.merge_plans, a.plan_out)
+                print(f"backfill-remediation --merge-plans: {len(a.merge_plans)} plans -> {a.plan_out}: updates {r['to_update']}, still failed {r['failed']}, per field {r['per_field']}")
+                return 0
             if a.plan_in:
                 r = apply_remediation_plan(a.plan_in, dry_run=not a.save)
                 print(f"backfill-remediation --plan-in ({'DRY RUN' if r['dry_run'] else 'WRITE'}): plandaki doc {r['plan_docs']}, yazilacak doc {r['to_update']}, yok {r['missing']}, "
@@ -128,7 +137,7 @@ def _dispatch(a, ap, providers) -> int:
                 print("backfill-remediation: generation never writes; review the plan, then run with --plan-in PLAN --save")
                 return 1
             r = backfill_remediation(limit=a.limit, ids=a.ids.split(",") if a.ids else None, plan_out=a.plan_out, providers=providers, workers=min(a.workers, 6),
-                                     progress=lambda m: print(m, flush=True))
+                                     force_plan_overwrite=a.force_plan_overwrite, progress=lambda m: print(m, flush=True))
         except Exception as e:  # noqa: BLE001
             print(f"backfill-remediation failed/refused: {type(e).__name__}: {str(e)[:200]}")
             return 1
