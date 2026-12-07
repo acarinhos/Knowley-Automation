@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .. import consistency
 from .. import report as report_mod
 from .. import taxonomy as tx
 from ..progress import Progress
@@ -189,8 +190,7 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
         checker.add(q)
     report = {"session_id": sid, "seed": seed, "sections": {}, "failures": [], "rejections": Counter(), "ok": True, "resumed": bool(done)}
     lock = threading.Lock()  # guards checker, accepted, report counters and the output file
-    report["remediation"] = {"ok": 0, "failed": 0, "skipped": 0}
-    tried: set = set()  # items already attempted in this run: the resume pass never retries them
+    report["remediation"] = {"ok": 0, "failed": 0, "skipped": 0}  # + "dropped_inconsistent" when the guard drops something
 
     def remediate_q(q) -> None:
         """Separate LLM pass on an ACCEPTED question; never blocks acceptance, never a rejection. Mutates q only on success."""
@@ -201,8 +201,6 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
                 report["remediation"]["skipped"] += 1
             return
         errs: list = []
-        with lock:
-            tried.add(q.id)
         try:
             data = remedy.remediate(q, providers, errors=errs)
             if data is not None:
@@ -261,8 +259,6 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
                 report["rejections"][why[:80]] += 1
             progress.event(s, "REJ", secs=time.monotonic() - t0, note=note or why)
             log.info("slot %s attempt %s rejected: %s", s.index, attempt + 1, why)
-        if q is not None:
-            remediate_q(q)  # outside the lock: it is an LLM call; q is still private to this worker
         with lock:
             if q is None:  # keep going: other slots must not be aborted; never pad with unverified items
                 report["failures"].append({"slot": s.index, "section": s.section, "skill": s.skill, "reason": why})
@@ -287,21 +283,28 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     with progress, ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         for f in [ex.submit(work, s) for s in todo]:
             f.result()
-    if remediation:  # resume: accepted items (earlier runs, importer) still without remediation get their pass; those that have it are skipped
-        late = [accepted[i] for i in sorted(target_slots) if i in accepted and accepted[i].id not in tried and not remedy.has_remediation(accepted[i])]
-        if late:
-            with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-                for f in [ex.submit(remediate_q, q) for q in late]:
-                    f.result()
-            with lock, file_lock(out):
-                sync()
-                write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
     new = [i for i in accepted if str(i) not in done and i in target_slots]  # resumed items stay as they are
-    if new:
+    if new:  # 1) FINAL option order first: remediation is keyed by letter, so it must be generated AFTER any permutation
         from .balance import balance_positions
         with lock, file_lock(out):
             sync()
             balance_positions(accepted, movable=new, seed=seed)
+            write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
+    tgt = [accepted[i] for i in sorted(target_slots) if i in accepted]
+    for q in tgt:  # resumed items that already carry remediation are skipped but consistency-checked: inconsistent ones are dropped and redone
+        if remedy.has_remediation(q):
+            consistency.enforce(q, report["remediation"])
+    if remediation:  # 2) remediation = LAST content step, on questions whose key letter and options are final
+        late = [q for q in tgt if not remedy.has_remediation(q)]
+        if late:
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+                for f in [ex.submit(remediate_q, q) for q in late]:
+                    f.result()
+    for q in tgt:  # 3) invariant guard before anything is saved
+        consistency.enforce(q, report["remediation"])
+    if tgt:
+        with lock, file_lock(out):
+            sync()
             write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
     report["failures"].sort(key=lambda f: f["slot"])
     for sec, slots in slots_by_sec.items():
@@ -349,6 +352,9 @@ def audit_session(sid: str, output_dir: Path = OUTPUT_DIR, drop_failed: bool = F
             bad = False
             if q.section == "math" and q.answer_type == "mcq" and verify.duplicate_numeric_options(q.options):
                 fails.setdefault("numeric_options", []).append(i)
+                bad = True
+            if consistency.problems(q):
+                fails.setdefault("inconsistent_diagnostics", []).append(i)
                 bad = True
             if not chk.check(q)[0]:
                 fails.setdefault("originality", []).append(i)

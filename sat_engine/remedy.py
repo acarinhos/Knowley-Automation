@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 
 from pydantic import ValidationError
 
-from . import llm
+from . import consistency, llm
 from . import remediation as rm
 from . import taxonomy as tx
 from .schema import _NULLS, SATQuestion
@@ -98,6 +98,8 @@ def build_prompt(q, feedback: str | None = None) -> str:
         '"remediation": {"headline": str<=120, "study_topics": [1-3 short strings], "techniques": [<=4 ids from the sub-skill list above], "practice_tip": str<=250, '
         f'"reading_suggestions": null or {{"areas": [...], "example_authors_works": [...]}}}} -- {rs}\n'
         '"explanation_v2": {"key_idea": str<=200, "steps": [2-6 strings each <=200], "common_trap": str<=200}\n'
+        "LETTER RULE: free texts (why_tempting, fix, why, headline, study_topics, practice_tip, key_idea, steps, common_trap) must NEVER mention option letters "
+        "('Option B', 'choice C', '(A)', 'answer A', 'both A and B'); refer to an option by quoting its content or value. The letters appear ONLY as keys of option_diagnostics.\n"
         "Keep every text concise and specific to this question." + (f"\n\nYour previous answer was REJECTED: {feedback}\nFix exactly that and return the full JSON again." if feedback else "")])
 
 
@@ -167,6 +169,8 @@ def check_remediation(q, data: dict) -> list[str]:
             if len(t.strip()) < MIN_TEXT or not (val.replace(",", "") in t.replace(",", "") or _ARITH.search(t)):
                 p.append(f"wrong answer {val}: why must mention that value or the arithmetic that yields it (min {MIN_TEXT} chars)")
     p += _language_problems(data)
+    if (refs := consistency.letter_refs(data)):
+        p.append(f"texts must not reference option letters (found {refs[:3]}); quote the option's content instead")
     r = data.get("remediation") or {}
     rs = r.get("reading_suggestions")
     if math and rs:

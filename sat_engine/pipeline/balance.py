@@ -10,7 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import llm
-from ..schema import SATQuestion
+from .. import consistency
+from ..schema import ExplanationV2, OptionDiag, Remediation, SATQuestion, WrongAnswer
 from . import originality, verify
 from .session import OUTPUT_DIR, audit_session, file_lock, read_store, write_store
 
@@ -148,6 +149,7 @@ def rewrite_distractors(q, providers=None, exclude=()):
         raise ValueError("rewrite still biased")
     c = q.model_copy(deep=True)
     c.options, c.explanation = opts, expl
+    consistency.drop_remediation(c)  # option texts changed: old diagnostics describe other options; remediation must be regenerated
     return SATQuestion.model_validate(c.model_dump())
 
 
@@ -231,19 +233,57 @@ def shuffle_class(q) -> str | None:
 _REV = {"A": "D", "B": "C", "C": "B", "D": "A"}
 
 
+def _remap_texts(x, m, ctx, on=False):
+    """Copy of the remediation structure with letter references inside free-text leaves remapped; raises ValueError when one cannot be remapped safely."""
+    if isinstance(x, str):
+        if on and (r := remap_explanation(x, m, ctx)) is None:
+            raise ValueError(x)
+        return r if on else x
+    if isinstance(x, dict):
+        return {k: _remap_texts(v, m, ctx, on or k in consistency.TEXT_KEYS) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_remap_texts(v, m, ctx, on) for v in x]
+    return x
+
+
+def permute_options(q, m: dict) -> bool:
+    """THE single place that reorders an mcq's options. `m`: old letter -> new letter (a permutation of A-D). Atomically remaps options,
+    correct_answer, explanation, option_diagnostics KEYS and any letter reference inside the remediation texts. False (q untouched) when a
+    text cannot be remapped safely."""
+    k = q.correct_answer
+    ctx = f"{q.stem} {q.passage or ''}"
+    expl = remap_explanation(q.explanation, m, ctx)
+    if expl is None:
+        return False
+    rem = {}
+    for f in ("option_diagnostics", "common_wrong_answers", "remediation", "explanation_v2"):
+        v = getattr(q, f)
+        if v is not None:
+            dumped = {a: d.model_dump() for a, d in v.items()} if f == "option_diagnostics" else (
+                [d.model_dump() for d in v] if isinstance(v, list) else v.model_dump())
+            try:
+                rem[f] = _remap_texts(dumped, m, ctx)
+            except ValueError:
+                return False
+    q.options = {a: q.options[o] for a in LETTERS for o in LETTERS if m[o] == a}
+    q.correct_answer, q.explanation = m[k], expl
+    if "option_diagnostics" in rem:
+        q.option_diagnostics = {a: OptionDiag(**rem["option_diagnostics"][o]) for a in LETTERS for o in LETTERS if m[o] == a}
+    if "common_wrong_answers" in rem:
+        q.common_wrong_answers = [WrongAnswer(**w) for w in rem["common_wrong_answers"]]
+    if "remediation" in rem:
+        q.remediation = Remediation(**rem["remediation"])
+    if "explanation_v2" in rem:
+        q.explanation_v2 = ExplanationV2(**rem["explanation_v2"])
+    return True
+
+
 def _apply(q, target, m=None) -> bool:
-    """Move the key to `target` (others keep their relative order) or via explicit map m. False (q untouched) when the
-    explanation cannot be remapped safely."""
+    """Move the key to `target` (others keep their relative order) or via explicit map m. False (q untouched) when texts cannot be remapped."""
     k = q.correct_answer
     if m is None:
         m = {k: target, **dict(zip([a for a in LETTERS if a != k], [a for a in LETTERS if a != target]))}
-    expl = remap_explanation(q.explanation, m, f"{q.stem} {q.passage or ''}")
-    if expl is None:
-        return False
-    q.options = {m[a]: q.options[a] for a in LETTERS}
-    q.options = {a: q.options[a] for a in LETTERS}
-    q.correct_answer, q.explanation = m[k], expl
-    return True
+    return permute_options(q, m)
 
 
 def balance_positions(qs: dict, movable=None, seed: int = 0) -> dict:

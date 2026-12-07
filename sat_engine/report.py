@@ -8,6 +8,7 @@ from typing import Iterable, Optional
 
 from math import log
 
+from . import consistency
 from . import taxonomy as tx
 from .config import FIRESTORE_COLLECTION
 
@@ -166,6 +167,10 @@ def remediation_report(docs: list) -> tuple[dict, list]:
     """Coverage (docs carrying the remediation set / total, by section) and distributions of wrong-option mistake_type and gap_subskills; flags a
     mistake_type above 40% of a section's wrong options."""
     out, flags = {"coverage": {}, "mistake_type": {}, "gap_subskills": {}}, []
+    out["inconsistent_diagnostics"] = sum(1 for d in docs if consistency.problems(d, letters=False))
+    out["docs_with_letter_references"] = sum(1 for d in docs if consistency.letter_refs(d))  # legacy docs: the app must not reorder options
+    if out["inconsistent_diagnostics"]:
+        flags.append(f"{out['inconsistent_diagnostics']} docs with inconsistent diagnostics (is_correct != correct_answer)")
     done = lambda d: bool(d.get("remediation") and d.get("explanation_v2") and d.get("gap_subskills") and (d.get("option_diagnostics") or d.get("common_wrong_answers")))  # noqa: E731
     for sec in ("rw", "math", None):
         ds = [d for d in docs if sec is None or d.get("section") == sec]
@@ -255,6 +260,7 @@ def format_text(r: dict) -> str:
         out.append(f"  {f}: eksik {e['missing']}/{e['applies']}" + (f" | entropi {b['entropy']}" + (f" min/max {b['min_max']}" if b.get("min_max") is not None else "") if b.get("entropy") is not None else ""))
         out += [f"      {k}: {v}" for k, v in list(e["counts"].items())[:25]]
     rm_ = r["remediation"]
+    out += ["", f"[Remediation] {rm_.get('inconsistent_diagnostics', 0)} docs with inconsistent diagnostics; {rm_.get('docs_with_letter_references', 0)} docs with option-letter references in texts"]
     out += ["", "[Remediation] kapsama: " + ", ".join(f"{k} {v['with_remediation']}/{v['total']}" for k, v in rm_["coverage"].items())]
     for sec, v in rm_["mistake_type"].items():
         out += [f"  mistake_type ({sec}, {v['n']} yanlış seçenek): {v['counts']}", f"  gap_subskills ({sec}): {dict(list(rm_['gap_subskills'][sec].items())[:15])}"]

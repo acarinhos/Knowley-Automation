@@ -14,6 +14,7 @@ from typing import Optional
 from pydantic import ValidationError
 
 from . import remedy
+from . import consistency
 from . import taxonomy as tx
 from .config import FIRESTORE_COLLECTION, get_env, is_truthy
 from .schema import TUR, SATQuestion
@@ -184,7 +185,7 @@ def apply_remediation_plan(plan_in, dry_run: bool = True, db=None, progress=prin
         try:
             q = _question(i, v)
             data = {k: x for k, x in merged.items() if x is not None}
-            remedy._validated(q, data)  # schema (extra keys forbidden, vocab ids, A-D keys, one correct option)
+            consistency.assert_consistent(remedy._validated(q, data))  # schema (extra keys forbidden, vocab ids, A-D keys, one correct option) + letter-free texts
             if (p := remedy.check_remediation(q, data)):
                 raise ValueError("; ".join(p[:2]))
         except (ValidationError, ValueError, KeyError, TypeError) as e:
