@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .config import ENV_DIR, FIRESTORE_COLLECTION, get_env, is_truthy
+from . import consistency
 from . import taxonomy as tx
 from .schema import TUR, SATQuestion
 from .taxonomy import NEW_FIELDS
@@ -30,6 +31,8 @@ def doc_id(q: SATQuestion) -> str:
 
 def build_doc(q: SATQuestion, session_id: str) -> dict:
     """The exact Firestore document written for a question (shared with --save-plan)."""
+    if consistency.problems(q):  # never write inconsistent feedback: drop the remediation on a copy (taxonomy_version 2)
+        q = consistency.drop_remediation(q.model_copy(deep=True))
     return {**q.model_dump(), "session_id": session_id}
 
 
@@ -62,6 +65,8 @@ def save_questions(questions: Iterable[SATQuestion], dry_run: bool = True, sessi
     questions = list(questions)
     session_id = session_id or uuid.uuid4().hex
     counts = {"total": len(questions), "written": 0, "skipped": 0, "dry_run": True, "session_id": session_id}
+    if (n := sum(1 for q in questions if consistency.problems(q))):
+        counts["remediation_dropped"] = n  # build_doc drops it
     if dry_run or not is_truthy(get_env(WRITES_ENV)):
         counts["skipped"] = len(questions)
         return counts
