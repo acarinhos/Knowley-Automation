@@ -13,6 +13,7 @@ FIELDS = tx.REMEDIATION_FIELDS
 LETTER_REF = re.compile(r"\b(?:[Oo]ptions?|[Cc]hoices?|[Aa]nswers?|[Dd]istractors?|[Ll]etters?|[Kk]ey|[Bb]oth)\s+\(?[A-D]\b(?!\w)|\([A-D]\)|(?<![\w(])[A-D]\)(?=\s|$)")
 TEXT_KEYS = ("why_tempting", "fix", "why", "headline", "study_topics", "practice_tip", "key_idea", "steps", "common_trap")  # free-text leaves of the remediation fields
 DROPPED = "remediation dropped: inconsistent"
+STATS: dict = {}  # process-wide drops outside a session report (e.g. balance.rewrite_distractors)
 
 
 class InconsistentQuestion(ValueError):
@@ -73,8 +74,11 @@ def drop_remediation(q):
 
 
 def enforce(q, counter: dict | None = None) -> bool:
-    """True when q is consistent. Otherwise drop its remediation (never keep or write inconsistent feedback), count and warn; returns False."""
-    if not (p := problems(q)):
+    """True when q is consistent. Otherwise drop its remediation (never keep or write inconsistent feedback), count and warn; returns False.
+    Letter references (old docs) are only counted as `letter_refs`, never a reason to drop."""
+    if counter is not None and letter_refs(q if isinstance(q, dict) else q.model_dump()):
+        counter["letter_refs"] = counter.get("letter_refs", 0) + 1
+    if not (p := problems(q, letters=False)):
         return True
     drop_remediation(q)
     if counter is not None:

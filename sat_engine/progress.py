@@ -24,6 +24,7 @@ class Progress:
         self.start_done = sum(self.done.values())
         self.rejected = self.failed = 0
         self.remediation_ok = self.remediation_failed = 0
+        self.dropped_inconsistent = self.letter_refs = 0
         self.balance = None  # per-field distribution, set when a session ends
         self.echo, self.heartbeat = echo, heartbeat
         self.t0 = time.monotonic()
@@ -43,7 +44,7 @@ class Progress:
         new = n - self.start_done
         eta = (total - n) * el / new if new > 0 else None
         return {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "accepted": n, "total": total, "failed": self.failed,
-                "rejected": self.rejected, "remediation_ok": self.remediation_ok, "remediation_failed": self.remediation_failed, "sections": {k: {"done": self.done.get(k, 0), "target": v} for k, v in self.targets.items()},
+                "rejected": self.rejected, "remediation_ok": self.remediation_ok, "remediation_failed": self.remediation_failed, "dropped_inconsistent": self.dropped_inconsistent, "letter_refs": self.letter_refs, "sections": {k: {"done": self.done.get(k, 0), "target": v} for k, v in self.targets.items()},
                 "elapsed_s": round(el), "eta_s": None if eta is None else round(eta), "providers": llm.stats(), **({"balance": self.balance} if self.balance else {})}
 
     def _write(self):

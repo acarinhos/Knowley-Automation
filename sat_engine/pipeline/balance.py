@@ -149,6 +149,9 @@ def rewrite_distractors(q, providers=None, exclude=()):
         raise ValueError("rewrite still biased")
     c = q.model_copy(deep=True)
     c.options, c.explanation = opts, expl
+    if c.option_diagnostics is not None:
+        consistency.STATS["dropped_inconsistent"] = consistency.STATS.get("dropped_inconsistent", 0) + 1
+        log.info("remediation dropped on rewrite (%s)", c.id)
     consistency.drop_remediation(c)  # option texts changed: old diagnostics describe other options; remediation must be regenerated
     return SATQuestion.model_validate(c.model_dump())
 

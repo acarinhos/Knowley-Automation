@@ -118,7 +118,7 @@ def _similar(a, b) -> bool:
     return a == b or SequenceMatcher(None, a, b).ratio() > SIM
 
 
-def check_remediation(q, data: dict) -> list[str]:
+def check_remediation(q, data: dict, strict_letters: bool = True) -> list[str]:
     """Deterministic consistency problems of `data` (the five fields, plain dict) for question `q`; [] = consistent. Assumes schema-valid shapes."""
     p, math = [], q.section == "math"
     subs = {v.id for v in _vocab(q)[0]}
@@ -169,7 +169,7 @@ def check_remediation(q, data: dict) -> list[str]:
             if len(t.strip()) < MIN_TEXT or not (val.replace(",", "") in t.replace(",", "") or _ARITH.search(t)):
                 p.append(f"wrong answer {val}: why must mention that value or the arithmetic that yields it (min {MIN_TEXT} chars)")
     p += _language_problems(data)
-    if (refs := consistency.letter_refs(data)):
+    if strict_letters and (refs := consistency.letter_refs(data)):
         p.append(f"texts must not reference option letters (found {refs[:3]}); quote the option's content instead")
     r = data.get("remediation") or {}
     rs = r.get("reading_suggestions")

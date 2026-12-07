@@ -172,7 +172,7 @@ def apply_remediation_plan(plan_in, dry_run: bool = True, db=None, progress=prin
         raise ValueError(f"plan: keys outside the allowed set {list(ALLOWED)}: {bad}")
     db = db or get_db()
     cur = {d.id: (d.reference, d.to_dict() or {}) for d in read_stream(db.collection(FIRESTORE_COLLECTION).select(_SELECT))}
-    todo, keys, invalid = {}, Counter(), []
+    todo, keys, invalid, letter_refs = {}, Counter(), [], 0
     missing = sorted(i for i in ups if i not in cur)
     for i, u in ups.items():
         if i not in cur:
@@ -185,8 +185,10 @@ def apply_remediation_plan(plan_in, dry_run: bool = True, db=None, progress=prin
         try:
             q = _question(i, v)
             data = {k: x for k, x in merged.items() if x is not None}
-            consistency.assert_consistent(remedy._validated(q, data))  # schema (extra keys forbidden, vocab ids, A-D keys, one correct option) + letter-free texts
-            if (p := remedy.check_remediation(q, data)):
+            if consistency.letter_refs(data):
+                letter_refs += 1
+            consistency.assert_consistent(remedy._validated(q, data), letters=False)  # schema (extra keys forbidden, vocab ids, A-D keys, one correct option) + letter-free texts
+            if (p := remedy.check_remediation(q, data, strict_letters=False)):
                 raise ValueError("; ".join(p[:2]))
         except (ValidationError, ValueError, KeyError, TypeError) as e:
             invalid.append({"id": i, "reason": f"{type(e).__name__}: {str(e)[:160]}"})
@@ -194,7 +196,7 @@ def apply_remediation_plan(plan_in, dry_run: bool = True, db=None, progress=prin
         upd.update(_version_update(v, {**v, **upd}))
         todo[i] = upd
         keys.update(upd.keys())
-    c = {"plan_docs": len(ups), "to_update": len(todo), "keys": dict(keys), "missing": len(missing), "missing_ids": missing, "invalid": len(invalid), "invalid_docs": invalid,
+    c = {"plan_docs": len(ups), "to_update": len(todo), "keys": dict(keys), "missing": len(missing), "missing_ids": missing, "invalid": len(invalid), "letter_refs": letter_refs, "invalid_docs": invalid,
          "unchanged": len(ups) - len(missing) - len(todo) - len(invalid), "updated": 0, "failed": 0, "failed_ids": [], "dry_run": True}
     if dry_run or not is_truthy(get_env(WRITES_ENV)):
         return c

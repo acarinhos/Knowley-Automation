@@ -141,12 +141,12 @@ def test_session_remediates_after_balancing_and_output_is_consistent(monkeypatch
     # resume: an item that already carries diagnostics is skipped, but is consistency-checked first
     st = json.loads(Path(r["output"]).read_text(encoding="utf-8"))
     first = sorted(st)[0]
-    st[first]["explanation_v2"] = {"key_idea": "Pick Option B here.", "steps": ["Read it.", "Test it."], "common_trap": "A trap."}  # letter reference -> inconsistent
+    st[first]["explanation_v2"] = {"key_idea": "Pick Option B here.", "steps": ["Read it.", "Test it."], "common_trap": "A trap."}  # legacy letter reference
     Path(r["output"]).write_text(json.dumps(st), encoding="utf-8")
     order.clear()
     r2 = session.run_session(**{**kw, "checker": OriginalityChecker(refs=[])})
-    assert r2["remediation"]["dropped_inconsistent"] >= 1 and "remedy" in order  # dropped, then regenerated without letters
-    assert not consistency.letter_refs(json.loads(Path(r["output"]).read_text(encoding="utf-8"))[first])
+    assert r2["remediation"].get("dropped_inconsistent", 0) == 0 and r2["remediation"]["letter_refs"] >= 1 and "remedy" not in order  # reported, kept as is
+    assert consistency.letter_refs(json.loads(Path(r["output"]).read_text(encoding="utf-8"))[first])
 
 
 def test_only_allowed_sites_assign_options_or_key():

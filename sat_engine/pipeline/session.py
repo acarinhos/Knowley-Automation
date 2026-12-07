@@ -173,6 +173,9 @@ def existing_counts() -> dict:
         return {}
 
 
+CHECKPOINT_EVERY = 5  # remediations between store checkpoints
+
+
 def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, dry_run=True,
                 output_dir: Path = OUTPUT_DIR, blueprints=None, store=None, checker=None, workers=10, progress=None,
                 existing_counts=None, remediation=True) -> dict:
@@ -192,6 +195,12 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     lock = threading.Lock()  # guards checker, accepted, report counters and the output file
     report["remediation"] = {"ok": 0, "failed": 0, "skipped": 0}  # + "dropped_inconsistent" when the guard drops something
 
+    def checkpoint() -> None:
+        """Persist finished remediations now (Ctrl-C / crash in phase 2 must not lose them; resume skips them)."""
+        with lock, file_lock(out):
+            sync()
+            write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
+
     def remediate_q(q) -> None:
         """Separate LLM pass on an ACCEPTED question; never blocks acceptance, never a rejection. Mutates q only on success."""
         if not remediation:
@@ -209,6 +218,9 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
             data, errs = None, [_why(e)]
         with lock:
             report["remediation"]["ok" if data is not None else "failed"] += 1
+            n_ok = report["remediation"]["ok"]
+        if data is not None and n_ok % CHECKPOINT_EVERY == 0:
+            checkpoint()
         progress.remediation(data is not None)
         if data is None:
             log.info("remediation failed for %s: %s", q.id, errs[:1])
@@ -297,15 +309,20 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     if remediation:  # 2) remediation = LAST content step, on questions whose key letter and options are final
         late = [q for q in tgt if not remedy.has_remediation(q)]
         if late:
-            with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-                for f in [ex.submit(remediate_q, q) for q in late]:
-                    f.result()
+            try:
+                with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+                    for f in [ex.submit(remediate_q, q) for q in late]:
+                        f.result()
+            finally:
+                checkpoint()
     for q in tgt:  # 3) invariant guard before anything is saved
         consistency.enforce(q, report["remediation"])
     if tgt:
         with lock, file_lock(out):
             sync()
             write_store(out, {str(i): x.model_dump() for i, x in accepted.items()})
+    progress.dropped_inconsistent = report["remediation"].get("dropped_inconsistent", 0)
+    progress.letter_refs = report["remediation"].get("letter_refs", 0)
     report["failures"].sort(key=lambda f: f["slot"])
     for sec, slots in slots_by_sec.items():
         n = sum(1 for s in slots if s.index in accepted)
@@ -343,6 +360,7 @@ def audit_session(sid: str, output_dir: Path = OUTPUT_DIR, drop_failed: bool = F
         store = read_store(out)
         chk = checker or originality.OriginalityChecker()
         fails: dict[str, list[str]] = {}
+        letter_refs = 0
         for i in sorted(store, key=int):
             try:
                 q = SATQuestion.model_validate(store[i])
@@ -353,7 +371,9 @@ def audit_session(sid: str, output_dir: Path = OUTPUT_DIR, drop_failed: bool = F
             if q.section == "math" and q.answer_type == "mcq" and verify.duplicate_numeric_options(q.options):
                 fails.setdefault("numeric_options", []).append(i)
                 bad = True
-            if consistency.problems(q):
+            if consistency.letter_refs(q.model_dump()):
+                letter_refs += 1  # reported only, never a reason to drop
+            if consistency.problems(q, letters=False):
                 fails.setdefault("inconsistent_diagnostics", []).append(i)
                 bad = True
             if not chk.check(q)[0]:
@@ -363,7 +383,7 @@ def audit_session(sid: str, output_dir: Path = OUTPUT_DIR, drop_failed: bool = F
                 chk.add(q)  # only passing questions count as earlier session text
         failed = sorted({i for v in fails.values() for i in v}, key=int)
         rep = {"session_id": sid, "total": len(store), "failed": len(failed), "passed": len(store) - len(failed),
-               "by_check": {k: len(v) for k, v in fails.items()}, "failed_slots": failed, "dropped": 0}
+               "by_check": {k: len(v) for k, v in fails.items()}, "failed_slots": failed, "dropped": 0, "letter_refs": letter_refs}
         if drop_failed and failed:
             shutil.copy2(out, str(out) + ".bak")
             write_store(out, {i: d for i, d in store.items() if i not in set(failed)})

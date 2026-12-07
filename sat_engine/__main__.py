@@ -175,7 +175,7 @@ def _dispatch(a, ap, providers) -> int:
         if not sid:
             ap.error("--audit needs --session or --seed")
         r = audit_session(sid, Path(a.output_dir) if a.output_dir else OUTPUT_DIR, drop_failed=a.drop_failed)
-        print(f"audit {sid}: {r['failed']}/{r['total']} failed {r['by_check']}; dropped {r['dropped']}")
+        print(f"audit {sid}: {r['failed']}/{r['total']} failed {r['by_check']}; dropped {r['dropped']}; letter_refs {r.get('letter_refs', 0)} (reported only)")
         return 0
     if a.clean:
         if not sid:
@@ -234,7 +234,7 @@ def _dispatch(a, ap, providers) -> int:
     for why, n in r.get("rejections", {}).items():
         print(f"rejected x{n}: {why}")
     if a.remediation and "remediation" in r:
-        print(f"remediation: ok {r['remediation']['ok']}, failed {r['remediation']['failed']}, already had {r['remediation']['skipped']}")
+        print(f"remediation: ok {r['remediation']['ok']}, failed {r['remediation']['failed']}, already had {r['remediation']['skipped']}, dropped_inconsistent {r['remediation'].get('dropped_inconsistent', 0)}, letter_refs {r['remediation'].get('letter_refs', 0)}")
     if "balance" in r:
         print(format_balance(r["balance"], r["balance_flags"]))
     if a.save and (a.limit or r.get("resumed")):  # limitation: save_questions skips existing docs and cannot read their numbers
