@@ -1068,7 +1068,8 @@ class MultiLLMManager:
                 try:
                     completion, headers = send()
                 except Exception as first:
-                    if "reasoning_effort" not in request or getattr(first, "status_code", None) != 400:
+                    if ("reasoning_effort" not in request or getattr(first, "status_code", None) != 400
+                            or "reasoning_effort" not in str(first)):
                         raise
                     request.pop("reasoning_effort")  # model/API rejects the parameter: once without it
                     completion, headers = send()
@@ -1635,8 +1636,11 @@ class MultiLLMManager:
                     elif _caused_by_timeout(exc) and not (fast and provider == "gemini"):  # fast Gemini keeps its deliberate 5s cooldown
                         # Pilot: NVIDIA burned 74 x 30s and Cohere 65 x 45s on timeouts, each retried after a flat 60s.
                         # Consecutive timeouts double the cooldown (60, 120, 240, capped); a success resets it. Never a disable.
-                        count = self._provider_timeouts[provider] = self._provider_timeouts.get(provider, 0) + 1
-                        cooldown = max(cooldown, min(int(_float_env("TIMEOUT_COOLDOWN_MAX_SECONDS", 300.0)), 60 * 2 ** (count - 1)))
+                        # Concurrent workers hitting the same slow provider in one wave count once (like the 429 path).
+                        count = self._provider_timeouts.get(provider, 0)
+                        if not in_prior_cooldown:
+                            count = self._provider_timeouts[provider] = count + 1
+                        cooldown = max(cooldown, min(int(_float_env("TIMEOUT_COOLDOWN_MAX_SECONDS", 300.0)), 60 * 2 ** (max(count, 1) - 1)))
                     if billing:
                         self._provider_cooldown_until.pop(provider, None)  # disabled, never a cooldown/retry loop
                     else:

@@ -38,9 +38,9 @@ def _prompt(content: Mapping[str, Any], letter: str) -> str:
 
 def _max_tokens() -> int:
     try:
-        return max(80, int(os.getenv("QUESTION_VERIFY_MAX_TOKENS", "") or 160))
+        return max(80, int(os.getenv("QUESTION_VERIFY_MAX_TOKENS", "") or 400))
     except ValueError:
-        return 160
+        return 400
 
 
 def _providers(generated_by: Optional[str]) -> list:

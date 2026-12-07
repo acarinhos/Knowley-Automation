@@ -128,6 +128,17 @@ class ExpandAndRepairTests(unittest.TestCase):
         self.assertEqual(set(full["translations"]["en"]["options"]), {"A", "B"})
         self.assertIsNone(full["weakest_distractor_index"])
 
+    def test_expand_reads_answer_aliases(self):
+        flat = {k: v for k, v in FLAT.items() if k != "correct_answer"}
+        self.assertEqual(expand_compact_payload({**flat, "correct_option": "Option c"}, **KW)["correct_answer"], "C")
+        self.assertEqual(expand_compact_payload({**flat, "answer": "D"}, **KW)["correct_answer"], "D")
+
+    def test_keyword_not_filled_from_topic_when_topic_is_the_answer(self):
+        flat = {**FLAT, "keyword": None}  # topic Jupiter == correct option B
+        self.assertIsNone(expand_compact_payload(flat, **KW)["keyword"])
+        self.assertEqual(expand_compact_payload({**flat, "topic_entity": "Solar system"}, **KW)["keyword"], "Solar system")
+        self.assertIsNone(expand_compact_payload({**flat, "topic_entity": None}, **KW)["keyword"])
+
     def test_non_flat_payload_is_untouched(self):
         for data in ({"_provider": "gemini"}, {"translations": {"en": {}}, "question": "q"}):
             self.assertIs(expand_compact_payload(data, **KW), data)
@@ -169,7 +180,7 @@ class GeneratorSelectionTests(unittest.TestCase):
             return generator.generate_question_with_fallback(**{**kwargs, **over})
 
     def test_english_only_uses_compact_prompt_expands_and_validates_end_to_end(self):
-        flat = {**FLAT, "weakest_distractor_index": None, "strongest_distractor_index": 1, "keyword": None}  # model slips are repaired in code
+        flat = {**FLAT, "weakest_distractor_index": None, "strongest_distractor_index": 1, "keyword": None, "topic_entity": "Solar system"}  # model slips are repaired in code
         manager = Mock()
         manager.generate_trivia.return_value = dict(flat)
         q = self.call(ON, manager)
@@ -180,7 +191,7 @@ class GeneratorSelectionTests(unittest.TestCase):
         self.assertEqual(manager.generate_trivia.call_args.kwargs, {"max_output_tokens": max_output_tokens()})
         self.assertEqual(q.correct_answer, "B")
         self.assertEqual(q.supported_languages, ["en"])
-        self.assertEqual(q.translations["en"].keyword, "Jupiter")  # keyword fell back to the topic entity
+        self.assertEqual(q.translations["en"].keyword, "Solar system")  # keyword fell back to the topic entity
         self.assertNotIn(1, (q.weakest_distractor_index, q.strongest_distractor_index))  # 1 = the correct answer B (repaired)
         self.assertEqual(q.difficulty_local_score, 6)
         self.assertEqual(q.generation_provider, "GROQ")
@@ -223,7 +234,7 @@ class VerifierCostTests(unittest.TestCase):
         verify_answer(m, self.C, "B")
         self.assertEqual(m.generate_trivia.call_count, 1)
         kw = m.generate_trivia.call_args.kwargs
-        self.assertLessEqual(kw["max_output_tokens"], 160)
+        self.assertEqual(kw["max_output_tokens"], 400)
         self.assertTrue(kw["fast"])
         with patch.dict(os.environ, {"QUESTION_VERIFY_MAX_TOKENS": "100"}):
             verify_answer(m, self.C, "B")
@@ -267,6 +278,34 @@ class ProviderTuningTests(unittest.TestCase):
             m.generate_trivia("s", "u")
         self.assertNotIn("nvidia", m._provider_timeouts)
 
+    def test_concurrent_timeouts_in_one_wave_count_once(self):
+        import time
+        m = self.make(("nvidia",))
+        err = self.timeout()
+
+        def fail_during_other_workers_cooldown(*a, **k):
+            m._provider_cooldown_until["nvidia"] = time.time() + 60  # another worker's failure already started the cooldown
+            raise err
+
+        m._provider_timeouts["nvidia"] = 1
+        with patch.object(MultiLLMManager, "_call_nvidia", side_effect=fail_during_other_workers_cooldown):
+            with self.assertRaises(AllProvidersCoolingDown):
+                m.generate_trivia("s", "u")
+        self.assertEqual(m._provider_timeouts["nvidia"], 1)  # not escalated by the same wave
+        self.assertLessEqual(m._provider_cooldown_until["nvidia"] - time.time(), 61)
+
+    def test_groq_400_without_reasoning_effort_in_message_gets_no_extra_request(self):
+        m = self.make(("groq",))
+        m.groq_models = ["openai/gpt-oss-120b"]
+        m.groq_client = Mock()
+        err = Exception("invalid json_object schema")
+        err.status_code = 400
+        raw = m.groq_client.chat.completions.with_raw_response.create
+        raw.side_effect = err
+        with patch.dict(os.environ, ON), self.assertRaises(ProviderCallError):
+            m._call_groq("s", "u")
+        self.assertEqual(raw.call_count, 1)
+
     def test_cohere_tail_is_english_only_in_english_mode(self):
         m = self.make(("cohere",))
         m.cohere_models = ["command-r-08-2024"]
@@ -285,7 +324,7 @@ class ProviderTuningTests(unittest.TestCase):
         m.groq_models = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]
         m._record_success = Mock()
         create = m.groq_client = Mock()
-        rejected = Exception("bad param")
+        rejected = Exception("Unknown parameter: reasoning_effort")
         rejected.status_code = 400
         ok = Mock()
         ok.parse.return_value.choices = [Mock(message=Mock(content="{}"))]

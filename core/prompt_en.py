@@ -202,6 +202,16 @@ def build_prompt_en(
     return "\n".join(parts) + "\n"
 
 
+def _keyword_fallback(topic: Any, options: Any, answer: Any) -> Optional[str]:
+    """topic_entity as keyword, unless it IS the correct option (would give the answer away); else None -> normal retry path."""
+    from core.topic_diversity import canon
+
+    if not isinstance(topic, str) or not topic.strip():
+        return None
+    correct = options.get(answer) if isinstance(options, dict) else None
+    return None if correct and canon(correct) == canon(topic) else topic
+
+
 def _int_or_none(value: Any) -> Optional[int]:
     try:
         return None if isinstance(value, bool) else int(float(value))
@@ -243,7 +253,8 @@ def expand_compact_payload(
         options = {k: v for k, v in options.items() if k in ("A", "B")} if isinstance(options, dict) else options
         clarified = {k: v for k, v in clarified.items() if k in ("A", "B")} if isinstance(clarified, dict) else clarified
     topic = data.get("topic_entity")
-    answer = data.get("correct_answer")
+    answer = next((m.group(1) for k in ("correct_answer", "correct_option", "answer", "correct") for m in [re.fullmatch(
+        r"\W*(?:(?:OPTION|CHOICE|ANSWER)\s+)?([A-D])\W*", str(data.get(k) or "").strip().upper())] if m), data.get("correct_answer"))
     if tf and true_false_answer is not None:
         answer = "A" if true_false_answer else "B"
     fallback = data.get("binary_fallback")
@@ -251,7 +262,7 @@ def expand_compact_payload(
         fallback = {**fallback, "is_true": answer == "A"}
     content = {
         "question": data.get("question"), "options": options, "explanation": data.get("explanation"),
-        "hint": data.get("hint"), "keyword": data.get("keyword") or (topic if isinstance(topic, str) and topic.strip() else None),
+        "hint": data.get("hint"), "keyword": data.get("keyword") or _keyword_fallback(topic, options, answer),
         "distractor_trap_note": data.get("distractor_trap_note"), "binary_fallback": fallback,
         "simplified_question": data.get("simplified_question"), "clarified_options": clarified,
     }
