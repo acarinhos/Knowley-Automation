@@ -436,6 +436,13 @@ def _float_env(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
+def _groq_reasoning_effort(model_name: str) -> Optional[str]:
+    """GROQ_REASONING_EFFORT (low|medium|high; empty = off). Default: low in English-only mode, unset otherwise. gpt-oss only."""
+    raw = os.getenv("GROQ_REASONING_EFFORT")
+    value = ("low" if english_only_enabled() else "") if raw is None else raw.strip().casefold()
+    return value if value in ("low", "medium", "high") and "gpt-oss" in model_name.casefold() else None
+
+
 def _caused_by_timeout(error: Optional[BaseException]) -> bool:
     """Timeout by real exception type/cause chain (or an explicit flag), never by wrapper message text."""
     for _ in range(6):
@@ -849,6 +856,7 @@ class MultiLLMManager:
         self._provider_limit_until: Dict[str, float] = {}  # wall-clock retry time of a usage-limit cooldown (not a disable)
         self._claude_limit_hits = 0  # consecutive Claude limit errors without a success
         self._primary_timeouts = 0
+        self._provider_timeouts: Dict[str, int] = {}  # consecutive timeouts per non-primary provider (escalating cooldown)
         self.usage: Dict[str, Dict[str, Any]] = {}
         self.last_call: Dict[str, Any] = {}
 
@@ -1045,13 +1053,25 @@ class MultiLLMManager:
                     "max_tokens": max_tokens,
                     "temperature": 0.7,
                 }
+                effort = _groq_reasoning_effort(model_name)
+                if effort:  # gpt-oss reasoning tokens count against max_tokens/TPM: pilot mean 1585 of 1800 for a ~900-token answer
+                    request["reasoning_effort"] = effort
                 headers: Dict[str, Any] = {}
+
+                def send() -> Any:
+                    try:
+                        raw = self.groq_client.chat.completions.with_raw_response.create(**request)
+                        return raw.parse(), dict(raw.headers)
+                    except AttributeError:
+                        return self.groq_client.chat.completions.create(**request), {}
+
                 try:
-                    raw = self.groq_client.chat.completions.with_raw_response.create(**request)
-                    completion = raw.parse()
-                    headers = dict(raw.headers)
-                except AttributeError:
-                    completion = self.groq_client.chat.completions.create(**request)
+                    completion, headers = send()
+                except Exception as first:
+                    if "reasoning_effort" not in request or getattr(first, "status_code", None) != 400:
+                        raise
+                    request.pop("reasoning_effort")  # model/API rejects the parameter: once without it
+                    completion, headers = send()
                 usage = getattr(completion, "usage", None)
                 self._record_success(
                     "groq",
@@ -1092,7 +1112,9 @@ class MultiLLMManager:
                     model=model_name,
                     messages=[
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": f"{user_prompt}\n\nNOT: Yalnızca ham JSON nesnesi döndür."},
+                        {"role": "user", "content": f"{user_prompt}\n\n" + (
+                            "NOTE: Return only the raw JSON object." if english_only_enabled()  # a Turkish tail pulled answers into Turkish
+                            else "NOT: Yalnızca ham JSON nesnesi döndür.")},
                     ],
                     response_format={"type": "json_object"},
                     # command-r/r7b reject max_tokens > 4096 with HTTP 400 (7-language translation asks for ~4900).
@@ -1381,7 +1403,7 @@ class MultiLLMManager:
                     # Large structured question prompts often take longer than
                     # 12s on the shared inference endpoint; allow an actual
                     # response before this provider is marked failed.
-                    timeout=min(_float_env("NVIDIA_TIMEOUT_SECONDS", 30.0), request_timeout or 1e9),
+                    timeout=min(_float_env("NVIDIA_TIMEOUT_SECONDS", 20.0 if english_only_enabled() else 30.0), request_timeout or 1e9),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -1570,6 +1592,7 @@ class MultiLLMManager:
                         self._claude_limit_hits = 0
                     if provider == self.primary_provider:
                         self._primary_timeouts = 0
+                    self._provider_timeouts.pop(provider, None)
                 return data
             except Exception as exc:
                 self._record_error(provider, exc)
@@ -1609,6 +1632,11 @@ class MultiLLMManager:
                             self._primary_timeouts = self._primary_timeouts + 1 if _is_timeout_error(exc) else 0
                         if self._primary_timeouts >= 2:
                             cooldown = max(cooldown, int(_float_env("PRIMARY_TIMEOUT_COOLDOWN_SECONDS", 300.0)))
+                    elif _caused_by_timeout(exc) and not (fast and provider == "gemini"):  # fast Gemini keeps its deliberate 5s cooldown
+                        # Pilot: NVIDIA burned 74 x 30s and Cohere 65 x 45s on timeouts, each retried after a flat 60s.
+                        # Consecutive timeouts double the cooldown (60, 120, 240, capped); a success resets it. Never a disable.
+                        count = self._provider_timeouts[provider] = self._provider_timeouts.get(provider, 0) + 1
+                        cooldown = max(cooldown, min(int(_float_env("TIMEOUT_COOLDOWN_MAX_SECONDS", 300.0)), 60 * 2 ** (count - 1)))
                     if billing:
                         self._provider_cooldown_until.pop(provider, None)  # disabled, never a cooldown/retry loop
                     else:

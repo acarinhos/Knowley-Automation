@@ -30,6 +30,9 @@ except Exception:
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
 from core.stage_timing import stage
 from core.english_only import english_only_enabled
+from core.prompt_en import (
+    SYSTEM_PROMPT_EN, build_prompt_en, compact_prompt_enabled, expand_compact_payload, feedback_line, max_output_tokens,
+)
 from core.answer_verifier import verify_answer, verify_enabled
 from core.text_quality import clean_topic_entity
 from core.question_gate import quarantine_enabled, validate_question
@@ -341,13 +344,51 @@ def repair_distractor_indices(data: Dict[str, Any]) -> None:
     data["weakest_distractor_index"], data["strongest_distractor_index"] = weakest, strongest
 
 
+def _repair_answer_and_profile(data: Dict[str, Any]) -> None:
+    """Pilot: 3 rejected attempts had no usable `correct_answer` (model used correct_option / 'Option B') and 2 had no
+    difficulty_profile. Recover the letter from an alias, rebuild the profile from the flat difficulty fields; never invent either."""
+    for key in ("correct_answer", "correct_option", "answer", "correct"):
+        match = re.fullmatch(r"\W*(?:(?:OPTION|CHOICE|ANSWER)\s+)?([A-D])\W*", str(data.get(key) or "").strip().upper())
+        if match:
+            data["correct_answer"] = match.group(1)
+            break
+    profile = data.get("difficulty_profile")
+    if isinstance(profile, dict) and profile.get("local"):
+        return
+    label, score = data.get("difficulty_local"), data.get("difficulty_local_score")
+    if label is not None and score is not None:
+        global_label, global_score = data.get("difficulty_global"), data.get("difficulty_global_score")
+        data["difficulty_profile"] = {
+            "local": {"label": label, "score": score},
+            "global": {"label": global_label, "score": global_score} if global_label is not None and global_score is not None else None,
+        }
+
+
+def _sync_single_language_skill_fields(data: Dict[str, Any], translations: Dict[str, Any]) -> None:
+    """hint/keyword/distractor_trap_note/binary_fallback live at the root AND inside the source locale; models fill only one
+    of them. With a single locale (English-only) copy whichever exists to the other (4 pilot rejections)."""
+    if len(translations) != 1:
+        return
+    content = next(iter(translations.values()))
+    if not isinstance(content, dict):
+        return
+    for field in ("hint", "keyword", "distractor_trap_note", "binary_fallback"):
+        inner, outer = content.get(field), data.get(field)
+        if not str(inner.get("statement") if isinstance(inner, dict) else inner or "").strip() and outer:
+            content[field] = outer
+        elif not str(outer.get("statement") if isinstance(outer, dict) else outer or "").strip() and inner:
+            data[field] = inner
+
+
 def normalize_generated_payload(data: Dict[str, Any], fallback_filter_tag: str) -> Dict[str, Any]:
     """Harmless omissions from otherwise usable JSON should not trigger another API call."""
     _normalize_difficulty_labels(data)
+    _repair_answer_and_profile(data)
     translations = data.get("translations")
     correct = str(data.get("correct_answer") or "A")
     if not isinstance(translations, dict):
         return data
+    _sync_single_language_skill_fields(data, translations)
     for content in translations.values():
         if not isinstance(content, dict):
             continue
@@ -1159,7 +1200,8 @@ def generate_question_with_fallback(
     if not target_score:
         target_score = diff_balancer.get_balanced_score_for_level(str(target_diff))
 
-    prompt = build_prompt(
+    compact = english_only and compact_prompt_enabled()  # all-English flat-JSON prompt (core/prompt_en.py); multilingual mode untouched
+    prompt = (build_prompt_en if compact else build_prompt)(
         primary_category=primary_category,
         target_subcategory=target_subcategory,
         secondary_category=secondary_category,
@@ -1190,8 +1232,21 @@ def generate_question_with_fallback(
     for attempt in range(1, max_retries + 1):
         try:
             with stage("llm_generate"):
-                data = active_llm_manager.generate_trivia(SYSTEM_PROMPT, prompt)
+                data = (
+                    active_llm_manager.generate_trivia(SYSTEM_PROMPT_EN, prompt, max_output_tokens=max_output_tokens())
+                    if compact else active_llm_manager.generate_trivia(SYSTEM_PROMPT, prompt)
+                )
             provider_name = str(data.get("_provider", "GEMINI")).upper()
+            if compact:  # flat model JSON -> full payload; plan fields come from code, not from the model
+                data = expand_compact_payload(
+                    data, primary_category=primary_category, secondary_category=secondary_category,
+                    target_subcategory=target_subcategory, scope=final_scope, country=final_country,
+                    country_code=final_country_code, credit=final_country_credit, global_eligible=final_is_global_eligible,
+                    target_diff=DifficultyBalancer.normalize_level(target_diff), target_score=target_score,
+                    target_global_difficulty=target_global_difficulty, target_global_score=target_global_score,
+                    question_type=question_type, true_false_answer=true_false_answer, visual=visual_question,
+                    version=QUESTION_SCHEMA_VERSION,
+                )
             data = normalize_generated_payload(
                 data,
                 str(target_subcategory or primary_category),
@@ -1226,7 +1281,7 @@ def generate_question_with_fallback(
             source_content = candidate_q.translations[source_language].model_dump()
             if question_type != TRUE_FALSE and verify_enabled():  # optional LLM fact check, before any translation spend
                 with stage("verify"):
-                    verify_answer(active_llm_manager, source_content, candidate_q.correct_answer)
+                    verify_answer(active_llm_manager, source_content, candidate_q.correct_answer, generated_by=provider_name)
             if question_type == TRUE_FALSE:
                 _pad_binary_options(source_content)  # translation pipeline is A-D; padding is stripped again below
             # The source passed validation: retry only translation (bounded) so a
@@ -1279,6 +1334,9 @@ def generate_question_with_fallback(
             last_error = err
             logging.warning(f"Benzer soru reddedildi ({attempt}/{max_retries}): {err}")
             prompt += (
+                f"\n\nNOTE: This question already exists, do not write a similar one: '{err.text}'. "
+                "Pick a completely different topic/entity and question."
+                if compact else
                 f"\n\nDİKKAT: Şu soru zaten var, benzerini üretme: '{err.text}'. "
                 "Tamamen farklı bir konu/varlık ve farklı bir soru üret."
             )
@@ -1288,6 +1346,8 @@ def generate_question_with_fallback(
             if dedup_gate is not None:
                 dedup_gate.release()
             logging.warning(f"Soru üretim/doğrulama denemesi ({attempt}/{max_retries}) başarısız: {err}")
+            if compact:
+                prompt += feedback_line(err)  # tell the model why (e.g. "write English"); ~40 tokens instead of a blind repeat
             continue
 
     if not q and isinstance(last_error, DuplicateQuestionError):

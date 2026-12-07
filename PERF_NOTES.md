@@ -58,3 +58,21 @@ artefact: simulated Azure never fails, so LLM batching never runs; the earlier b
 failures/429s/timeouts, not to this table. Real gains are capped by free-tier LLM rate limits (429s / provider cooldowns will eat
 into concurrency 4; watch `retry` and `provider_unavailable` events). `--live N --dry-run` measures the real thing
 with writes off (refuses if `KNOWLEY_GENERATION_WRITES_ENABLED` is set).
+
+## Fewer LLM calls per question (English-only mode)
+
+Pilot-50 (`TRANSLATION_ENGLISH_ONLY=1`, 41 saved): 225 generation responses (5.5 per saved question, 82% rejected: 109 Turkish
+`language_leak`, 43 missing distractor indices, 15 difficulty-label/answer-key literal errors), 48 verify calls (the log label
+"ceviri" = `fast=True` = verify), 197 failed provider attempts (74 NVIDIA + 65 Cohere timeouts, 58 Groq 413/429).
+Input was ~6.9-7.3k tokens (Turkish prompt: ~2.5 chars/token) + Groq max_tokens 1800 > the 8k TPM.
+
+- `core/prompt_en.py`: all-English compact system+user prompt and a FLAT output JSON; `expand_compact_payload` fills every plan field in code.
+  ~4.6k chars (~1.3k tokens) + `GEN_COMPACT_MAX_TOKENS` (1300) instead of ~17-18k chars + 1800. `COMPACT_EN_PROMPT=0` goes back to the Turkish prompt.
+- Rejected attempt -> the retry prompt carries an English reason (e.g. "contained Turkish"); answer-letter alias / missing difficulty_profile /
+  root-vs-locale hint, keyword, trap note, binary_fallback are repaired in code (`normalize_generated_payload`).
+- Verify (`QUESTION_VERIFY=1`, still default off): ~150-token prompt, `QUESTION_VERIFY_MAX_TOKENS` (160), order gemini,groq,nvidia,cohere with the
+  generating provider moved last (no second hit on the same quota; Cohere's ~1000 requests/month is spent last).
+- Providers: consecutive timeouts double the cooldown 60/120/240 up to `TIMEOUT_COOLDOWN_MAX_SECONDS` (300), reset by a success, never a disable;
+  NVIDIA timeout 20 s in English-only mode (successes took <= 12.4 s); Cohere keeps 45 s (successes took up to 44.7 s for the Turkish prompt: lower it
+  only after measuring the English prompt); Groq gpt-oss gets `reasoning_effort=low` in English-only mode (`GROQ_REASONING_EFFORT`, retried once without it on HTTP 400);
+  the Cohere "return raw JSON" tail is English in this mode.
