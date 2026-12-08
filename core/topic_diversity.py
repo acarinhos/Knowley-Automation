@@ -6,6 +6,7 @@ import threading
 from collections import OrderedDict
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from core.english_only import english_only_enabled
 from core.question_ledger import DuplicateQuestionError, inflight_enabled, normalize
 from core.text_quality import clean_topic_entity, looks_turkish
 
@@ -243,6 +244,11 @@ def avoid_line(tracker: TopicDiversityTracker, cat: str, sub: str) -> str:
     topics = tracker.recent(cat, sub, limit=_int_env("TOPIC_AVOID_LIMIT", 40))  # prompt-size cap (Groq TPM): ~40 short terms
     if not topics:
         return ""
+    if english_only_enabled():  # English-only mode: all-English prompt (core/prompt_en.py digests this line)
+        return (
+            f"\nAVOID (already used): {', '.join(topics)}. Do not repeat these entities, even from a different angle or with a different answer; "
+            "pick a different, less known but general-knowledge topic/entity from the broad scope of the sub-category."
+        )
     return (
         f"\nBu alt kategoride daha önce işlenen konular/varlıklar: {', '.join(topics)}. "
         "Bunları TEKRAR ETME; alt kategorinin geniş kapsamı içinden farklı, daha az bilinen ama genel kültüre uygun "
