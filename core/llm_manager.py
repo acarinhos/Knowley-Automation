@@ -681,13 +681,19 @@ claude_ready.cache_clear = _claude_ready_cache_clear  # same helper name the lru
 def _reap_process(proc: Any) -> None:
     """After a tree kill: drain briefly; a surviving grandchild holding the pipes must not block (was an unbounded communicate())."""
     try:
-        proc.communicate(timeout=5)
-    except Exception:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        logger.warning("claude CLI did not exit within 5s after tree kill")
+    except (OSError, ValueError) as e:
+        logger.debug("claude reap wait failed: %s", e)
+
+    def _close():  # may block on a pipe held by a surviving grandchild: never on the caller's thread
         for s in (proc.stdin, proc.stdout, proc.stderr):
             try:
                 s.close()
-            except Exception:
+            except (OSError, ValueError, AttributeError):
                 pass
+    threading.Thread(target=_close, daemon=True).start()
 
 
 def _kill_process_tree(proc: Any) -> None:
@@ -771,7 +777,7 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
     child_env = _claude_child_env()
     if no_thinking:  # measured: adaptive thinking was ~half of a translation call's output tokens (haiku)
         child_env.update(MAX_THINKING_TOKENS="0", CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING="1")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # a surviving grandchild's cwd must not mask the TimeoutError
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 encoding="utf-8", env=child_env, cwd=tmp, start_new_session=os.name != "nt")
         try:

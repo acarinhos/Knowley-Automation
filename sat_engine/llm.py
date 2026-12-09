@@ -237,13 +237,19 @@ def _kill_tree(p) -> None:
 def _reap(p) -> None:
     """After a tree kill: drain briefly; a surviving grandchild holding the pipes must not block (was an unbounded communicate())."""
     try:
-        p.communicate(timeout=5)
-    except Exception:  # noqa: BLE001
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        log.warning("claude CLI did not exit within 5s after tree kill")
+    except (OSError, ValueError) as e:
+        log.debug("claude reap wait failed: %s", e)
+
+    def _close():  # may block on a pipe held by a surviving grandchild: never on the caller's thread
         for s in (p.stdin, p.stdout, p.stderr):
             try:
                 s.close()
-            except Exception:  # noqa: BLE001
+            except (OSError, ValueError, AttributeError):
                 pass
+    threading.Thread(target=_close, daemon=True).start()
 
 
 def _call_claude(prompt, system, images, json_mode):
@@ -254,7 +260,7 @@ def _call_claude(prompt, system, images, json_mode):
     cmd += (["--safe-mode"] if "--safe-mode" in flags else []) + (["--strict-mcp-config"] if "--strict-mcp-config" in flags else []) + (["--setting-sources", ""] if "--setting-sources" in flags else [])
     cmd += ["--system-prompt", system] if system else []
     t = _timeout("claude")
-    with tempfile.TemporaryDirectory() as tmp:  # neutral cwd: no project CLAUDE.md / settings are picked up
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # neutral cwd: no project CLAUDE.md / settings are picked up
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                              env=_claude_env(), cwd=tmp, start_new_session=os.name != "nt")
         try:
