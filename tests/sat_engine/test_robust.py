@@ -149,6 +149,11 @@ class _Proc:
         self.stdin_text = input
         return '{"a": 1}', ""
 
+    stdin = stdout = stderr = None
+
+    def wait(self, timeout=None):
+        return 0
+
     def kill(self):
         _Proc.log.append("kill")
 
