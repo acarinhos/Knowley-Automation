@@ -234,6 +234,18 @@ def _kill_tree(p) -> None:
         pass
 
 
+def _reap(p) -> None:
+    """After a tree kill: drain briefly; a surviving grandchild holding the pipes must not block (was an unbounded communicate())."""
+    try:
+        p.communicate(timeout=5)
+    except Exception:  # noqa: BLE001
+        for s in (p.stdin, p.stdout, p.stderr):
+            try:
+                s.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _call_claude(prompt, system, images, json_mode):
     exe = claude_cmd() or "claude"
     flags = _claude_flags(exe)
@@ -249,7 +261,7 @@ def _call_claude(prompt, system, images, json_mode):
             out, err = p.communicate(prompt, timeout=t)
         except subprocess.TimeoutExpired:
             _kill_tree(p)
-            p.communicate()
+            _reap(p)
             raise TimeoutError(f"claude CLI timed out after {t:.0f}s") from None
     if p.returncode or not out.strip():
         raise LLMError(f"claude CLI exit {p.returncode}: {(err or out).strip()[:150]}")
@@ -279,7 +291,8 @@ CONCURRENCY = {"nvidia": 4, "claude": 3}  # override: <PROVIDER>_CONCURRENCY
 
 
 def _timeout(name) -> float:
-    return _env_num(f"{name.upper()}_TIMEOUT", PROVIDER_TIMEOUT.get(name, TIMEOUT))
+    t = _env_num(f"{name.upper()}_TIMEOUT", PROVIDER_TIMEOUT.get(name, TIMEOUT))
+    return min(t, 180.0) if name == "claude" else t  # hard cap: one CLI call never exceeds 180s
 
 
 SHORT_COOLDOWN = 120  # cooldowns longer than this (daily quota) are skipped, never waited for

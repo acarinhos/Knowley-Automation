@@ -678,6 +678,18 @@ def _claude_ready_cache_clear() -> None:
 claude_ready.cache_clear = _claude_ready_cache_clear  # same helper name the lru_cache version had
 
 
+def _reap_process(proc: Any) -> None:
+    """After a tree kill: drain briefly; a surviving grandchild holding the pipes must not block (was an unbounded communicate())."""
+    try:
+        proc.communicate(timeout=5)
+    except Exception:
+        for s in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
 def _kill_process_tree(proc: Any) -> None:
     try:
         if os.name == "nt":
@@ -766,7 +778,7 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
             out, err = proc.communicate(user_prompt + "\n\nRespond with a single valid JSON object only.", timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill_process_tree(proc)
-            proc.communicate()
+            _reap_process(proc)
             raise TimeoutError(f"claude CLI timed out after {timeout:.0f}s") from None
     text = (out or "").strip()
     try:  # --output-format json wraps the answer with stop_reason/usage; plain text is accepted too
@@ -1266,7 +1278,7 @@ class MultiLLMManager:
         if fast and os.getenv("CLAUDE_TRANSLATION_THINKING", "").strip().casefold() not in {"1", "true", "yes", "on"}:
             effort_kw["no_thinking"] = True  # translation needs no reasoning; CLAUDE_TRANSLATION_THINKING=1 restores it
         last_error: Optional[Exception] = None
-        timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
+        timeout = min(_float_env("CLAUDE_TIMEOUT_SECONDS", 120.0), 180.0)  # hard cap 180s; 7-language translation batches exceed 60s
         models = self.claude_models
         translation_models: List[str] = []
         # OPT-IN only (default: none -> normal claude_models, i.e. haiku = Haiku 5.5). claude-haiku-4-5 honours the thinking-off
