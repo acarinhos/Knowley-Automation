@@ -40,3 +40,8 @@ Prompts require original questions and forbid reproducing College Board material
 - `--report`: per course total, per unit count/target/gap, difficulty vs target mix, uncovered skills. Reads Firestore if `FIREBASE_CREDENTIALS_PATH` is set, else (or on failure, or with `--local`) local session outputs. Targets are relative to the current total, so the gap shows distribution skew, not progress to a fixed quota.
 - Dry-run vs save: a dry run (default) NEVER reads Firestore for dedupe/planning, only local `output/*.json`; `--save` also reads `ap_questions`, so the plan can differ between the two. `--save` exits before generating if `AP_GENERATION_WRITES_ENABLED=1` or `FIREBASE_CREDENTIALS_PATH` is missing.
 - Local dry-run outputs count as "existing" for dedupe and coverage even if they were never written to Firestore. Delete `output/*.json` you do not want counted. Malformed local files/items are skipped with a warning.
+
+## Answer-key balance and quality gates
+- Key shuffle (`pipeline/shuffle.py`): after verify, accepted questions get deterministic (seed + stem hash) option order; key letters are assigned to the least-used letter so counts stay within +-1 per set. Explanation letter mentions ("Option B", "(C)", "A is ...") are remapped. Questions with options that refer to other options ("All of the above", "A and B") are never shuffled; the generator prompt also forbids them.
+- Length gate: verify rejects a key that is the longest option and > `config.KEY_LEN_RATIO` (1.35) x the mean of the other three; reason appears in `rejected` after retries.
+- Unit gate: the existing judge call also returns the unit number the question tests; a clear mismatch with the slot's unit is rejected (missing answer is tolerated). No extra LLM call.

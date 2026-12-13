@@ -1,7 +1,11 @@
 """Independent solver check. verify() returns (ok, reason)."""
 from __future__ import annotations
 
+import re
+
 from .. import llm
+from .. import taxonomy as tx
+from ..config import KEY_LEN_RATIO
 
 SYSTEM = "You are an expert AP teacher. Solve the question from scratch, without assuming any answer. Reply with JSON only."
 
@@ -17,13 +21,13 @@ def exclusions(q) -> list[str]:
     return [q.meta.provider] if q.meta.provider else []
 
 
-def key_dominates(options, key, ratio=1.25, min_gap=5) -> bool:
-    """True when the key is the strictly longest option by > `ratio` (and >= min_gap chars): a giveaway."""
+def key_dominates(options, key, ratio=KEY_LEN_RATIO) -> bool:
+    """True when the key is the strictly longest option and > `ratio` x the mean length of the other options: a giveaway."""
     if not options or key not in options:
         return False
     k = len(options[key].strip())
-    m = max(len(v.strip()) for a, v in options.items() if a != key)
-    return k > ratio * m and k - m >= min_gap
+    rest = [len(v.strip()) for a, v in options.items() if a != key]
+    return bool(rest) and k > max(rest) and k > ratio * sum(rest) / len(rest)
 
 
 def _body(q) -> str:
@@ -37,9 +41,10 @@ def verify(q, providers=None) -> tuple[bool, str]:
     except ValueError as e:
         return False, f"schema: {str(e)[:100]}"
     if key_dominates(q.options, q.correct_answer):  # cheap check before any LLM call
-        return False, "key is the longest option by >25%: make every distractor as long, specific and detailed as the key"
+        return False, f"key is the longest option and over {KEY_LEN_RATIO}x the mean of the others: make every distractor as long, specific and detailed as the key"
+    units = "; ".join(f"{u['number']}={u['title']}" for u in tx.course(q.course)["units"])
     j = llm.generate_json(_body(q) + 'Evaluate EACH option independently: is it a correct answer on its own? '
-                          'JSON: {"options": {"A": {"correct": true, "reason": "..."}, "B": {...}, "C": {...}, "D": {...}}}',
+                          'JSON: {"options": {"A": {"correct": true, "reason": "..."}, "B": {...}, "C": {...}, "D": {...}}, "unit": <number of the AP unit this question mainly tests>}\nUnits: ' + units,
                           system=SYSTEM, providers=judge_providers(q, providers), exclude=exclusions(q))
     ev = {str(k).strip().upper(): v for k, v in (j.get("options") if isinstance(j.get("options"), dict) else {}).items() if isinstance(v, dict)}
     if sorted(ev) != ["A", "B", "C", "D"]:
@@ -47,4 +52,8 @@ def verify(q, providers=None) -> tuple[bool, str]:
     ok = [k for k, v in ev.items() if str(v.get("correct")).strip().lower() in ("true", "yes")]
     if ok != [q.correct_answer]:
         return False, "solver disagrees with key" if len(ok) == 1 else "not exactly one correct option"
+    got = re.search(r"\d+", str(j.get("unit", "")))  # missing/garbled unit is tolerated; a clear different unit is a content/label mismatch
+    want = next(u["number"] for u in tx.course(q.course)["units"] if u["id"] == q.unit)
+    if got and int(got.group()) != want:
+        return False, f"question content belongs to unit {got.group()}, not the required unit {want}: write strictly about the given unit and skill"
     return True, ""

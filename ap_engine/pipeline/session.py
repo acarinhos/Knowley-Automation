@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import store
 from ..config import OUTPUT_DIR
-from . import dedupe, generator, originality, planner, similarity, verify
+from . import dedupe, generator, originality, planner, shuffle, similarity, verify
 
 log = logging.getLogger("ap_engine.pipeline")
 MAX_TRIES = 3
@@ -65,6 +65,7 @@ def run_session(course: str, n: int, seed: int = 0, providers=None, workers: int
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         list(ex.map(work, slots))
     qs = [accepted[k] for k in sorted(accepted)]
+    shuffle.shuffle_questions(qs, seed)  # after verify (which uses the model's letter); balances key letters across the set
     out = Path(out_dir or OUTPUT_DIR)
     out.mkdir(parents=True, exist_ok=True)
     f = out / f"{sid}.json"
