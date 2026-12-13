@@ -305,6 +305,8 @@ SHORT_COOLDOWN = 120  # cooldowns longer than this (daily quota) are skipped, ne
 WINDOW, WINDOW_S = 20, 300  # health = last 20 events within 5 minutes
 _SEMS: dict[str, threading.BoundedSemaphore] = {}
 _limits: dict[str, int] = {}
+PERMANENT = {401, 402, 403, 410}  # credits gone / endpoint gone / auth: retrying never helps
+_dead: dict[str, str] = {}  # provider -> reason; circuit breaker, disabled for the rest of the process
 _cooldown: dict[str, float] = {}  # provider -> monotonic time until which it is skipped
 _events: dict[str, collections.deque] = {}  # provider -> deque[(t, kind, latency)] kind: ok|429|timeout|err
 _inflight: collections.Counter = collections.Counter()
@@ -315,7 +317,7 @@ log = logging.getLogger("sat_engine.llm")
 
 def reset_health():
     with _hl:
-        _cooldown.clear(); _events.clear(); _inflight.clear(); _total429.clear()
+        _cooldown.clear(); _dead.clear(); _events.clear(); _inflight.clear(); _total429.clear()
 
 
 def _sem(name):
@@ -391,6 +393,13 @@ def _call_with_retry(name, prompt, system, images, json_mode, fast_fail=False) -
             s = _status(e)
             wait = _retry_after(e)
             timeout = "timeout" in type(e).__name__.lower() or "timed out" in str(e).lower()
+            if s in PERMANENT:
+                with _hl:
+                    first = name not in _dead
+                    _dead[name] = f"HTTP {s}"
+                if first:
+                    log.warning("provider %s disabled for this run: HTTP %s (%s)", name, s, str(e)[:120])
+                raise
             retryable = s == 429 or (s is not None and s >= 500) or timeout
             _record(name, "429" if s == 429 else "timeout" if timeout else "err", time.monotonic() - t0)
             if s == 429 and (wait > 60 or fast_fail or attempt >= MAX_RETRIES):
@@ -411,6 +420,8 @@ def _run(prompt, system, images, providers, json_mode, accept: Callable[[str], o
             raise ValueError(f"unknown provider {name!r}")
         if name in KEY_ENV and not get_env(KEY_ENV[name]) and PROVIDERS[name].__module__ == __name__:
             errors.append(f"{name}: no key")
+        elif name in _dead:
+            errors.append(f"{name}: disabled ({_dead[name]})")
         else:
             keyed.append(name)
     ex = {e for e in exclude or () if e}
@@ -435,6 +446,8 @@ def _run(prompt, system, images, providers, json_mode, accept: Callable[[str], o
         avail.sort(key=lambda n: round(_penalty(n)))  # stable: ties keep the caller's order (judge != generator)
         name = avail[0]
         tried.add(name)
+        if name in _dead:  # tripped by a concurrent call since the list was built
+            continue
         try:
             res = accept(_call_with_retry(name, prompt, system, images, json_mode, fast_fail=len(avail) > 1))
             _last.info = {"provider": name, "model": model_for(name)}

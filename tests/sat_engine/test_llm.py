@@ -99,3 +99,29 @@ def test_slow_and_failing_providers_sort_last():
     seen.clear()
     llm.generate_json("p", providers=["groq", "cohere"])
     assert seen == ["cohere"]
+
+
+def test_breaker_disables_dead_provider_after_first_402():
+    calls = {"groq": 0, "cohere": 0}
+
+    def dead(*a):
+        calls["groq"] += 1
+        raise Err(402)
+
+    def ok(*a):
+        calls["cohere"] += 1
+        return '{"a": 1}'
+    llm.PROVIDERS["groq"], llm.PROVIDERS["cohere"] = dead, ok
+    for _ in range(3):
+        assert llm.generate_json("p", providers=["groq", "cohere"]) == {"a": 1}
+    assert calls == {"groq": 1, "cohere": 3}
+    llm.reset_health()
+    llm.generate_json("p", providers=["groq", "cohere"])
+    assert calls["groq"] == 2
+
+
+def test_breaker_not_tripped_by_429():
+    llm.PROVIDERS["groq"] = lambda *a: (_ for _ in ()).throw(Err(429))
+    llm.PROVIDERS["cohere"] = lambda *a: '{"a": 1}'
+    llm.generate_json("p", providers=["groq", "cohere"])
+    assert "groq" not in llm._dead
