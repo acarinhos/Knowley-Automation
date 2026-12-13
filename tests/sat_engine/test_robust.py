@@ -145,9 +145,16 @@ def test_drawn_points_and_vertices_are_facts_but_wrong_values_still_fail():
     with pytest.raises(ValueError):
         generator.check_facts({"x1": 4}, fg)
     poly = {"kind": "geometry", "shape": "polygon", "vertices": [[0, 0], [7, 0], [7, 5]]}
-    generator.check_facts({"x": 7}, poly)
+    with pytest.raises(ValueError):  # vertices are not drawn as numbers, so they are not facts
+        generator.check_facts({"x": 4}, poly)  # 4 appears nowhere in the computed facts
+
+
+def test_growth_rate_r_is_not_remapped_to_base():
+    from sat_engine.visuals import parse_spec
+    n = generator.normalize_spec({"kind": "function_graph", "curves": [{"type": "exponential", "a": 2, "r": 0.05}]})
+    assert "base" not in n["curves"][0]
     with pytest.raises(ValueError):
-        generator.check_facts({"x": 9}, poly)
+        parse_spec(n)
 
 
 # ---- llm

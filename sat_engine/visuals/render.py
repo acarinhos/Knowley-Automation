@@ -231,7 +231,7 @@ def _facts(s):
     if sh == "polygon":
         v = s.vertices
         sides = [side_len(v, i) for i in range(len(v))]
-        return {"vertices": v, "area": abs(poly_area(v)), "perimeter": sum(sides), "side_lengths": sides, "n_sides": len(v)}
+        return {"area": abs(poly_area(v)), "perimeter": sum(sides), "side_lengths": sides, "n_sides": len(v)}
     if sh == "angles":
         return {"angles": [{"rays": lb.rays, "degrees": angle_between(s.ray_angles, *lb.rays)} for lb in s.labels]}
     if sh == "parallel_lines":

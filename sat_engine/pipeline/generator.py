@@ -121,7 +121,7 @@ def _fix_curve(c: dict) -> None:
     """Rename legacy/alias keys when the strict key is absent; the numbers (hence the drawn curve) are unchanged."""
     t = c.get("type")
     if t == "exponential":
-        for old in ("b", "growth_factor", "r"):
+        for old in ("b", "growth_factor"):
             if "base" not in c and old in c:
                 c["base"] = c.pop(old)
     elif t == "linear":
@@ -139,7 +139,7 @@ def normalize_spec(spec: dict) -> dict:
     spec = json.loads(json.dumps(spec))  # private copy
     k = spec.get("kind")
     if k == "coordinate_lines":  # one line is a function graph; a bare dict is a one-item list
-        ln = spec.get("lines", spec.pop("line", None))
+        ln = spec["lines"] if "lines" in spec else spec.pop("line", None)
         ln = [ln] if isinstance(ln, dict) else ln
         if isinstance(ln, list) and len(ln) == 1 and isinstance(ln[0], dict):
             spec = {**{x: v for x, v in spec.items() if x not in ("lines", "show_intersection")}, "kind": "function_graph",
