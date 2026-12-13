@@ -158,7 +158,7 @@ def _lin_intersection(a, b):
 def _facts(s):
     k = s.kind
     if k == "function_graph":
-        return {"curves": [_curve_facts(c) for c in s.curves]}
+        return {"curves": [_curve_facts(c) for c in s.curves], "points": [[p.x, p.y] for p in s.points]}  # drawn points are facts too
     if k == "scatter_with_line":
         x, y = (np.array(v, float) for v in zip(*s.points))
         sx = ((x - x.mean()) ** 2).sum()
@@ -231,7 +231,7 @@ def _facts(s):
     if sh == "polygon":
         v = s.vertices
         sides = [side_len(v, i) for i in range(len(v))]
-        return {"area": abs(poly_area(v)), "perimeter": sum(sides), "side_lengths": sides, "n_sides": len(v)}
+        return {"vertices": v, "area": abs(poly_area(v)), "perimeter": sum(sides), "side_lengths": sides, "n_sides": len(v)}
     if sh == "angles":
         return {"angles": [{"rays": lb.rays, "degrees": angle_between(s.ray_angles, *lb.rays)} for lb in s.labels]}
     if sh == "parallel_lines":

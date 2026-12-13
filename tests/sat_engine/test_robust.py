@@ -126,6 +126,30 @@ def test_figure_values_optional_and_facts_in_error():
         generator.check_facts({"h": 99}, spec)
 
 
+def test_legacy_curve_keys_and_single_line_repaired():
+    from sat_engine.visuals import parse_spec
+    ex = generator.normalize_spec({"kind": "function_graph", "curves": [{"type": "exponential", "a": 2, "b": 3}]})
+    assert parse_spec(ex).curves[0].base == 3
+    sd = generator.normalize_spec({"kind": "function_graph", "curves": [{"type": "quadratic_standard", "a": 1, "h": 2, "k": -4}]})
+    assert parse_spec(sd).curves[0].type == "quadratic_vertex"
+    one = generator.normalize_spec({"kind": "coordinate_lines", "lines": [{"m": 2, "b": 1}], "show_intersection": True})
+    assert parse_spec(one).kind == "function_graph"
+    assert parse_spec(generator.normalize_spec({"kind": "coordinate_lines", "lines": {"m": 2, "b": 1}})).curves[0].m == 2
+    two = {"kind": "coordinate_lines", "lines": [{"m": 1, "b": 1}, {"m": -1, "b": 5}]}
+    assert generator.normalize_spec(two)["kind"] == "coordinate_lines"
+
+
+def test_drawn_points_and_vertices_are_facts_but_wrong_values_still_fail():
+    fg = {"kind": "function_graph", "curves": [{"type": "linear", "m": 1, "b": 0}], "points": [{"x": 0, "y": 0}, {"x": 3, "y": 3}]}
+    generator.check_facts({"x1": 3, "P_x": 0}, fg)
+    with pytest.raises(ValueError):
+        generator.check_facts({"x1": 4}, fg)
+    poly = {"kind": "geometry", "shape": "polygon", "vertices": [[0, 0], [7, 0], [7, 5]]}
+    generator.check_facts({"x": 7}, poly)
+    with pytest.raises(ValueError):
+        generator.check_facts({"x": 9}, poly)
+
+
 # ---- llm
 def test_nvidia_limits_and_env_override(monkeypatch):
     assert llm._timeout("nvidia") == 150 and llm._timeout("claude") == 180 and llm._timeout("groq") == llm.TIMEOUT
