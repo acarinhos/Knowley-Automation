@@ -10,6 +10,8 @@ FIRESTORE_COLLECTION = "ap_questions"  # the ONLY place the AP collection name l
 FORBIDDEN_COLLECTIONS = ("generated_sat_questions", "questions")  # SAT / app collections: never read or written by ap_engine
 WRITES_ENV = "AP_GENERATION_WRITES_ENABLED"  # real Firestore writes need this AND --save (never shared with the SAT flag)
 KEY_LEN_RATIO = 1.35  # verify gate: key rejected when it is the longest option and > this x the mean length of the other three
+KEY_LEN_MIN_GAP = 5  # ...and longer than that mean by at least this many characters (short/numeric options are never flagged)
+KEY_LEN_MIN_CHARS = 8  # options all shorter than this are skipped
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
 
 

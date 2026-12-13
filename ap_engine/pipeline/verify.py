@@ -5,7 +5,7 @@ import re
 
 from .. import llm
 from .. import taxonomy as tx
-from ..config import KEY_LEN_RATIO
+from ..config import KEY_LEN_MIN_CHARS, KEY_LEN_MIN_GAP, KEY_LEN_RATIO
 
 SYSTEM = "You are an expert AP teacher. Solve the question from scratch, without assuming any answer. Reply with JSON only."
 
@@ -27,7 +27,8 @@ def key_dominates(options, key, ratio=KEY_LEN_RATIO) -> bool:
         return False
     k = len(options[key].strip())
     rest = [len(v.strip()) for a, v in options.items() if a != key]
-    return bool(rest) and k > max(rest) and k > ratio * sum(rest) / len(rest)
+    mean = sum(rest) / len(rest) if rest else k
+    return k >= KEY_LEN_MIN_CHARS and k > max(rest) and k > ratio * mean and k - mean >= KEY_LEN_MIN_GAP
 
 
 def _body(q) -> str:
@@ -42,7 +43,8 @@ def verify(q, providers=None) -> tuple[bool, str]:
         return False, f"schema: {str(e)[:100]}"
     if key_dominates(q.options, q.correct_answer):  # cheap check before any LLM call
         return False, f"key is the longest option and over {KEY_LEN_RATIO}x the mean of the others: make every distractor as long, specific and detailed as the key"
-    units = "; ".join(f"{u['number']}={u['title']}" for u in tx.course(q.course)["units"])
+    bp = tx.course(q.course)
+    units = "; ".join(f"{u['number']}={tx.unit_label(u)}" for u in bp["units"])
     j = llm.generate_json(_body(q) + 'Evaluate EACH option independently: is it a correct answer on its own? '
                           'JSON: {"options": {"A": {"correct": true, "reason": "..."}, "B": {...}, "C": {...}, "D": {...}}, "unit": <number of the AP unit this question mainly tests>}\nUnits: ' + units,
                           system=SYSTEM, providers=judge_providers(q, providers), exclude=exclusions(q))
@@ -52,8 +54,9 @@ def verify(q, providers=None) -> tuple[bool, str]:
     ok = [k for k, v in ev.items() if str(v.get("correct")).strip().lower() in ("true", "yes")]
     if ok != [q.correct_answer]:
         return False, "solver disagrees with key" if len(ok) == 1 else "not exactly one correct option"
-    got = re.search(r"\d+", str(j.get("unit", "")))  # missing/garbled unit is tolerated; a clear different unit is a content/label mismatch
-    want = next(u["number"] for u in tx.course(q.course)["units"] if u["id"] == q.unit)
-    if got and int(got.group()) != want:
-        return False, f"question content belongs to unit {got.group()}, not the required unit {want}: write strictly about the given unit and skill"
+    raw_u = str(j.get("unit", "")).strip()  # missing/garbled/range/out-of-range unit is tolerated; only a clear different unit is a mismatch
+    got = re.fullmatch(r"(?:unit\s*)?(\d+)", raw_u, re.I)
+    want = next(u["number"] for u in bp["units"] if u["id"] == q.unit)
+    if bp.get("unit_gate", True) and got and 1 <= int(got.group(1)) <= len(bp["units"]) and int(got.group(1)) != want:
+        return False, f"question content belongs to unit {got.group(1)}, not the required unit {want}: write strictly about the given unit and skill"
     return True, ""

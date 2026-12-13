@@ -17,7 +17,7 @@ def test_course_rules(slug):
     c = tx.course(slug)
     assert sum(u["weight"] for u in c["units"]) == 100 and sum(c["stimulus_mix"].values()) == 100
     assert {s for u in c["units"] for s in u["skills"]} == set(tx.skill_ids(slug))
-    assert "approximate" in c["weights_note"] and "verify" in c["weights_note"]
+    assert "verified against CED" in c["weights_note"] or "UNVERIFIED" in c["weights_note"]
 
 
 def test_calculator_rules():

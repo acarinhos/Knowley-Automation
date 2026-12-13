@@ -2,6 +2,7 @@
  "slug": "ap_english_language",
  "name": "AP English Language and Composition",
  "ced": "Fall 2024 | AP English Language and Composition CED V.1 (2024): 9 units, titles teacher-defined; MCQ 45 questions/60 min (23-25 reading, 20-22 writing); no calculator",
+ "unit_gate": false,
  "weights_note": "verified against CED Fall 2024, source: https://apcentral.collegeboard.org/courses/ap-english-language-and-composition/course and https://apcentral.collegeboard.org/media/pdf/ap-english-language-and-composition-course-and-exam-description.pdf; UNVERIFIED: per-unit exam weights (CED publishes none; even split used); skill-category MCQ weights are published 11-14/11-14/13-16/11-14/13-16/11-14/11-14/11-14 but not used for unit weights (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {

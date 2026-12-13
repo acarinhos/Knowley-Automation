@@ -2,6 +2,7 @@
  "slug": "ap_english_literature",
  "name": "AP English Literature and Composition",
  "ced": "Fall 2024 | AP English Literature and Composition CED V.1 (2024): 9 recurring units; MCQ 55 questions/60 min; no calculator",
+ "unit_gate": false,
  "weights_note": "verified against CED Fall 2024, source: https://apcentral.collegeboard.org/courses/ap-english-literature-and-composition/course; CED weights by genre only (short fiction 42-49, poetry 36-45, longer fiction/drama 15-18 -> midpoints normalized to 44/40/16) and spread within genre by engine choice; UNVERIFIED: per-unit split within a genre (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {

@@ -2,7 +2,7 @@
  "slug": "ap_calculus_ab",
  "name": "AP Calculus AB",
  "ced": "Fall 2020 | AP Calculus AB and BC CED, effective Fall 2020 (AB: 8 units); current exam page: MCQ 42 questions = Part A 29 q/62 min no calculator + Part B 13 q/38 min graphing calculator (13/42 = 0.31)",
- "weights_note": "verified against CED Fall 2020, source: https://apcentral.collegeboard.org/courses/ap-calculus-ab/exam and https://apcentral.collegeboard.org/media/pdf/ap-calculus-ab-and-bc-course-and-exam-description.pdf; AB MCQ ranges 10-15/10-15/5-10/10-15/15-20/15-20/5-10/10-15 -> midpoints sum 100, rounded to integers within range (unit 7 set to 9 to keep the existing planner test valid); Practice 4 Communication and Notation not assessed on MCQ so omitted; exam page says MCQ count/timing change from May 2027 (figures not published) (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
+ "weights_note": "verified against CED Fall 2020, source: https://apcentral.collegeboard.org/courses/ap-calculus-ab/exam and https://apcentral.collegeboard.org/media/pdf/ap-calculus-ab-and-bc-course-and-exam-description.pdf; AB MCQ ranges 10-15/10-15/5-10/10-15/15-20/15-20/5-10/10-15 -> midpoints sum 100, rounded to integers within range (units 2/3/6/7 set to 13/8/17/8 so integer weights sum to 100 within the CED ranges); Practice 4 Communication and Notation not assessed on MCQ so omitted; exam page says MCQ count/timing change from May 2027 (figures not published) (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_limits_and_continuity",
@@ -19,7 +19,7 @@
    "id": "unit_2_differentiation_definition_and_fundamental_properties",
    "number": 2,
    "title": "Differentiation: Definition and Fundamental Properties",
-   "weight": 12,
+   "weight": 13,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
@@ -30,7 +30,7 @@
    "id": "unit_3_differentiation_composite_implicit_and_inverse_functions",
    "number": 3,
    "title": "Differentiation: Composite, Implicit, and Inverse Functions",
-   "weight": 7,
+   "weight": 8,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
@@ -63,7 +63,7 @@
    "id": "unit_6_integration_and_accumulation_of_change",
    "number": 6,
    "title": "Integration and Accumulation of Change",
-   "weight": 18,
+   "weight": 17,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
@@ -74,7 +74,7 @@
    "id": "unit_7_differential_equations",
    "number": 7,
    "title": "Differential Equations",
-   "weight": 9,
+   "weight": 8,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",

@@ -6,14 +6,21 @@ import random
 import re
 
 # Options pointing at other options ("All of the above", "A and B", "Both A and C"): moving them would change the meaning.
-REFERENTIAL = re.compile(r"\b(?:all|none|both|neither)\b[^.]{0,12}\b(?:of\s+)?(?:the\s+)?(?:above|these|them)\b|\b(?:both|neither)\s+[A-D]\b|\b[A-D]\s*(?:,|and|or|&)\s*[A-D]\b|\b[A-D]\s+only\b|\bnone of the\b",
+REFERENTIAL = re.compile(r"\b(?:all|none|both|neither)\b[^.]{0,12}\b(?:of\s+)?(?:the\s+)?(?:above|these|them)\b|\b(?:both|neither)\s+[A-D]\b|\b[A-D]\s*(?:,|and|or|&)\s*[A-D]\b|\b[A-D]\s+only\b|\bnone of the\b|^\s*(?:both|neither|none|all)\W*$",
                          re.I)
-# Letter mentions in the explanation that must follow the move: "Option B", "(C)", "A is correct", line-start "B:".
-EXPL_LETTER = re.compile(r"(?i:\b(?:option|choice|answer)s?\s+)\(?([A-D])\b|\(([A-D])\)|(?m:^)([A-D])(?=[:.)])|\b([A-D])(?= (?:is|are|was|were) )")
+# Only these explanation forms are remapped: "Option B", "Choice C", "Answer D", "Distractor A", "(C)".
+EXPL_LETTER = re.compile(r"\b(?:Option|Choice|Answer|Distractor)s?\s+([A-D])\b|\(([A-D])\)", re.I)
+# Any other standalone capital A-D in the explanation ("A and B", "A, B", "choices A and B" lists, a bare "B is wrong") is ambiguous: do not shuffle.
+BARE_LETTER = re.compile(r"(?<![\w'.-])(?:[B-D]|A(?!\s+(?!(?:is|are|was|were|and|or|only)\b)[a-z]))(?![\w'-])(?!\.\s)")  # article "A canal" is fine
+
+
+def _explanation_ok(text: str) -> bool:
+    rest = EXPL_LETTER.sub(" ", text or "")
+    return not BARE_LETTER.search(rest) and len(EXPL_LETTER.findall(text or "")) == len(re.findall(r"(?i)\b(?:Option|Choice|Answer|Distractor)s?\s+[A-D]\b|\([A-D]\)", text or ""))
 
 
 def shuffleable(q) -> bool:
-    return not any(REFERENTIAL.search(v) for v in q.options.values())
+    return not any(REFERENTIAL.search(v) for v in q.options.values()) and _explanation_ok(q.explanation)
 
 
 def _rng(seed, q) -> random.Random:
@@ -22,9 +29,9 @@ def _rng(seed, q) -> random.Random:
 
 def _remap(text: str, m: dict) -> str:
     def sub(mt):
-        i = next(i for i in (1, 2, 3, 4) if mt.group(i))
+        i = 1 if mt.group(1) else 2
         s, e = mt.span(i)
-        return mt.group(0)[:s - mt.start()] + m.get(mt.group(i), mt.group(i)) + mt.group(0)[e - mt.start():]
+        return mt.group(0)[:s - mt.start()] + m.get(mt.group(i).upper(), mt.group(i)) + mt.group(0)[e - mt.start():]
     return EXPL_LETTER.sub(sub, text or "")
 
 

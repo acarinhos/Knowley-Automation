@@ -44,6 +44,7 @@ class CourseBlueprint(_Strict):
     name: str
     ced: str
     weights_note: str
+    unit_gate: bool = True  # False when the CED units cannot be told apart by content (the judge unit check is skipped)
     units: list[Unit] = Field(min_length=1)
     skills: list[Skill] = Field(min_length=1)
     stimulus_mix: dict[str, int]
@@ -53,8 +54,8 @@ class CourseBlueprint(_Strict):
     def _check(self):
         if self.slug not in tx.COURSE_SLUGS:
             raise ValueError(f"unknown course slug {self.slug!r}")
-        if "approximate" not in self.weights_note or "verify" not in self.weights_note:
-            raise ValueError("weights_note must flag the weights as approximate and to verify against the CED")
+        if not any(t in self.weights_note for t in ("verified against CED", "UNVERIFIED")):
+            raise ValueError("weights_note must say 'verified against CED' or 'UNVERIFIED'")
         if sum(u.weight for u in self.units) != 100:
             raise ValueError(f"unit weights sum to {sum(u.weight for u in self.units)}, need 100")
         if [u.number for u in self.units] != list(range(1, len(self.units) + 1)):

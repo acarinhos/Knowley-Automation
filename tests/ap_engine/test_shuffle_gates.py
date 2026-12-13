@@ -25,7 +25,7 @@ def test_shuffle_keeps_key_content_and_balances():
 
 
 def test_balance_is_within_one_for_odd_sizes_and_remaps_explanation():
-    qs = [mk(i, explanation="Option A is correct; B is wrong.") for i in range(7)]
+    qs = [mk(i, explanation="Option A is correct; Option B is wrong.") for i in range(7)]
     shuffle.shuffle_questions(qs, seed=1)
     c = collections.Counter(x.correct_answer for x in qs)
     assert max(c.values()) - min(c.get(k, 0) for k in "ABCD") <= 1
@@ -76,3 +76,46 @@ def test_unit_mismatch_rejected(monkeypatch):
 def test_prompt_forbids_leaks():
     p = generator.build_prompt(planner.plan_course("ap_biology", 1)[0])
     assert "All of the above" in p and "similar length" in p and "strictly about unit" in p
+
+
+def test_numeric_and_short_options_not_flagged():
+    assert not verify.key_dominates({"A": "12", "B": "3", "C": "4", "D": "5"}, "A")
+    assert not verify.key_dominates({"A": "x=12.5", "B": "x=3", "C": "x=4", "D": "x=5"}, "A")
+    assert verify.key_dominates({"A": "a long and detailed correct option", "B": "short b", "C": "short c", "D": "short d"}, "A")
+
+
+def test_explanation_text_not_corrupted_and_ambiguous_not_shuffled():
+    for ex in ("Vitamin D is essential; Plan B was bad.", "A. Smith wrote.\nB: wrong", "Choices A and B are wrong.", "Option A and B fail.", "A, B fail."):
+        x = mk(1, explanation=ex)
+        before = (dict(x.options), x.explanation)
+        assert not shuffle.shuffleable(x) and shuffle.shuffle_questions([x]) == 0 and (x.options, x.explanation) == before
+    ok = mk(1, explanation="A canal funded towns. Option A is correct because (B) fails; Option C and Option D too.")
+    assert shuffle.shuffleable(ok)
+    shuffle.shuffle_questions([ok])
+    assert f"Option {ok.correct_answer} is correct" in ok.explanation
+
+
+def test_bare_both_neither_options_not_shuffled():
+    assert not shuffle.shuffleable(q(options={"A": "red", "B": "blue", "C": "green", "D": "Both"}))
+    assert not shuffle.shuffleable(q(options={"A": "red", "B": "blue", "C": "green", "D": "Neither."}))
+
+
+def test_unit_gate_flag_and_values(monkeypatch):
+    from ap_engine import taxonomy as tx
+    from ap_engine.blueprint.model import CourseBlueprint
+    assert tx.course("ap_english_literature")["unit_gate"] is False and tx.course("ap_english_language")["unit_gate"] is False
+    assert "unit_gate" not in tx.course("ap_psychology")
+    assert tx.unit_label(tx.course("ap_english_language")["units"][0]) == "Unit 1"
+    qq = generator.build_question(planner.plan_course("ap_us_history", 1)[0], raw(1))
+    for bad in ("12", "1-2", "0", "abc"):
+        monkeypatch.setattr(llm, "generate_json", lambda *a, _b=bad, **k: {**OK, "unit": _b})
+        assert verify.verify(qq, ["gemini"])[0], bad
+    lit = generator.build_question(planner.plan_course("ap_english_literature", 1)[0], raw(1))
+    monkeypatch.setattr(llm, "generate_json", lambda *a, **k: {**OK, "unit": 99 if False else (1 if not lit.unit.startswith("unit_1_") else 2)})
+    assert verify.verify(lit, ["gemini"])[0]  # gate disabled
+    import copy
+    d = copy.deepcopy(tx.load_course("ap_psychology"))
+    d["weights_note"] = ""
+    import pytest
+    with pytest.raises(ValueError):
+        CourseBlueprint.model_validate(d)

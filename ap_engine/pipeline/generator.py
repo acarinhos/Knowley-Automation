@@ -40,13 +40,13 @@ def build_prompt(slot: Slot, feedback: str = "") -> str:
     calc = "A calculator IS allowed, but the item must not depend on a specific calculator." if slot.calculator_allowed else "NO calculator: numbers must be workable by hand."
     return "\n".join([
         "Write 1 original AP multiple-choice question.",
-        f"Course: {bp['name']}. Unit: {unit['title']} (unit {unit['number']}). Skill/practice category: {skill['name']}.",
+        f"Course: {bp['name']}. Unit: {tx.unit_label(unit)} (unit {unit['number']}). Skill/practice category: {skill['name']}.",
         f"Difficulty: {slot.difficulty} ({DIFF_HELP[slot.difficulty]}). Cognitive level: {slot.cognitive_level} ({LEVEL_HELP[slot.cognitive_level]}).",
         f"Stimulus type: {slot.stimulus_type}. {STIMULUS_HELP[slot.stimulus_type]}", calc,
-        f"The question MUST be strictly about unit {unit['number']} ({unit['title']}) and the skill above; never drift into the topic of another unit.",
+        f"The question MUST be strictly about unit {unit['number']} ({tx.unit_label(unit)}) and the skill above; never drift into the topic of another unit.",
         "Exactly 4 options A-D, one correct. The correct option and the wrong options MUST have similar length (within about 20%) and the same level of detail; "
         "never make the key the longest or most detailed. Never use 'All of the above', 'None of the above', 'Both A and B' or any option that refers to another option. "
-        "The explanation must not rely on option letters in a way that breaks if options are reordered. The explanation must say why the key is right and why each other option is wrong.",
+        "In the explanation refer to options only as 'Option X' (never 'A and B' lists or bare letters), because options are reordered afterwards. The explanation must say why the key is right and why each other option is wrong.",
         f"distractor_types: 1-3 of {', '.join(tx.DISTRACTOR_TYPES)}. tags: up to {tx.MAX_TAGS} short snake_case English keywords. English only.",
         'JSON: {"stimulus": "text or null", "stem": "...", "options": {"A": "...", "B": "...", "C": "...", "D": "..."}, "correct_answer": "A", '
         '"explanation": "...", "distractor_types": ["..."], "tags": ["..."]}',
