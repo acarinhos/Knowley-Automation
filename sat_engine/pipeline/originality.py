@@ -4,10 +4,15 @@ Boilerplate (official stems, scaffolds) is ignored: grams inside the stem templa
 >= BOILERPLATE_PAGES distinct (near-duplicate-collapsed) reference pages, EXCEPT when the candidate carries them inside a
 verbatim run of >= LONG_RUN_GRAMS consecutive grams (8 words) that also sits on one single reference page. Repeated
 formulae inside the session only count accepted questions and never excuse overlap with the reference pages.
+
+Reference pages live in <ref_dir>/<source>/page_*.txt; ref_dir = env SAT_REFERENCE_DIR if set, else sat_engine/reference
+(gitignored). The real CLI aborts when 0 pages are found unless --allow-no-references (see require_references).
 """
 from __future__ import annotations
 
+import os
 import re
+from pathlib import Path
 from collections import Counter, defaultdict
 
 N = 5
@@ -49,15 +54,33 @@ def question_text(q) -> str:
     return " ".join(filter(None, [q.passage, stem, *(q.options or {}).values()]))
 
 
+def ref_dir() -> Path:
+    from ..ingest import extract
+    return Path(os.environ["SAT_REFERENCE_DIR"]) if os.environ.get("SAT_REFERENCE_DIR") else extract.REF_DIR
+
+
+class NoReferencesError(RuntimeError):
+    pass
+
+
 def reference_sets() -> list[set]:
     global _cache
     if _cache is None:
-        from ..ingest import extract
+        root = ref_dir()
         _cache = []
-        if extract.REF_DIR.is_dir():
-            for src in sorted(p.name for p in extract.REF_DIR.iterdir() if p.is_dir()):
-                _cache += [set(shingles(t)) for _, t in extract.iter_pages(src)]
+        if root.is_dir():
+            for src in sorted(p for p in root.iterdir() if p.is_dir()):
+                _cache += [set(shingles(f.read_text(encoding="utf-8"))) for f in sorted(src.glob("page_*.txt"))]
     return _cache
+
+
+def require_references(allow_none: bool = False) -> int:
+    """Number of reference pages; raises NoReferencesError (naming the expected path) when 0, unless allow_none."""
+    n = len(reference_sets())
+    if n == 0 and not allow_none:
+        raise NoReferencesError(f"originality gate has 0 reference pages: expected extracted pages in {ref_dir()}/<source>/page_*.txt "
+                                f"(set SAT_REFERENCE_DIR or run sat_engine.ingest.extract); pass --allow-no-references to skip the plagiarism check")
+    return n
 
 
 def _dedupe(refs: list[set]) -> list[set]:
