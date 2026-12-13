@@ -9,18 +9,20 @@ from pathlib import Path
 
 from .. import store
 from ..config import OUTPUT_DIR
-from . import generator, originality, planner, similarity, verify
+from . import dedupe, generator, originality, planner, similarity, verify
 
 log = logging.getLogger("ap_engine.pipeline")
 MAX_TRIES = 3
 
 
 def run_session(course: str, n: int, seed: int = 0, providers=None, workers: int = 4, save: bool = False, out_dir=None,
-                session_id: str | None = None, db=None) -> dict:
+                session_id: str | None = None, db=None, dedupe_remote: bool | None = None) -> dict:
     """Generate n questions for `course`. Returns {session_id, accepted: [APQuestion], rejected: [..], saved: store counts, file}.
     Nothing is written to Firestore unless save=True (and the AP_GENERATION_WRITES_ENABLED env flag is set)."""
     sid = session_id or f"ap-{course}-s{seed}"
-    slots = planner.plan_course(course, n, seed)
+    # existing questions (local sessions always; Firestore read-only when saving or dedupe_remote=True): dedupe + gap-first planning
+    existing = dedupe.load_existing(course, db=db, remote=save if dedupe_remote is None else dedupe_remote, out_dir=out_dir, skip_session=sid, strict=save)
+    slots = planner.plan_course(course, n, seed, dedupe.counts(existing) if existing else None)
     checker, lock = originality.OriginalityChecker(), threading.Lock()
     accepted, rejected = {}, []
 
@@ -31,6 +33,10 @@ def run_session(course: str, n: int, seed: int = 0, providers=None, workers: int
                 q = generator.generate(slot, sid, providers, feedback)
                 ok, why = verify.verify(q, providers)
                 if not ok:
+                    feedback = why
+                    continue
+                dup, why = dedupe.check(q, existing)
+                if dup:
                     feedback = why
                     continue
                 with lock:  # originality + similarity see only ACCEPTED questions, so check-and-add is atomic

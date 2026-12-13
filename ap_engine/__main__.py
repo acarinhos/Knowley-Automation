@@ -14,13 +14,23 @@ def main(argv=None) -> int:
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--providers", help="comma-separated provider order, e.g. gemini,groq")
     ap.add_argument("--save", action="store_true", help=f"write to Firestore collection {FIRESTORE_COLLECTION!r} (also needs {WRITES_ENV}=1)")
+    ap.add_argument("--dry-run", action="store_true", help="explicit dry run (the default): nothing is written; cannot be combined with --save")
+    ap.add_argument("--report", action="store_true", help="read-only coverage report (Firestore if configured, else local outputs), then exit")
+    ap.add_argument("--json", action="store_true", help="with --report: JSON output")
+    ap.add_argument("--local", action="store_true", help="with --report: never touch Firestore")
     ap.add_argument("--list-courses", action="store_true", help="print courses with units and approximate weights, then exit")
     ap.add_argument("--validate", action="store_true", help="validate all course blueprints, then exit")
     ap.add_argument("--fields-doc", action="store_true", help="regenerate ap_engine/docs/AP_DATA_FIELDS.md/.csv, then exit")
     a = ap.parse_args(argv)
+    if a.dry_run and a.save:
+        ap.error("--dry-run and --save are mutually exclusive")
     if a.validate:
         from .blueprint.model import validate_all
         print(f"OK: {len(validate_all())} course blueprints valid")
+        return 0
+    if a.report:
+        from . import report
+        print(report.run(a.course, a.json, a.local))
         return 0
     if a.list_courses:
         for s in tx.COURSE_SLUGS:

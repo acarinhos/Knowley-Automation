@@ -11,8 +11,13 @@ python -m ap_engine --validate                     # validate all blueprints
 python -m ap_engine --course ap_biology --count 20 --seed 1 [--providers gemini,groq] [--workers 4]
 python -m ap_engine --course all --count 10
 python -m ap_engine --course ap_biology --count 20 --save   # real write (see flags)
+python -m ap_engine --report [--course ap_biology] [--json] [--local]   # read-only coverage report vs blueprint
 python -m ap_engine --fields-doc                   # regenerate docs/AP_DATA_FIELDS.md/.csv
 ```
+Flags: `--dry-run` (explicit, default; incompatible with `--save`), `--report` (+ `--json`, `--local` = never touch Firestore), `--seed`, `--workers`, `--providers`.
+
+Pilot: (1) `python -m ap_engine --course ap_biology --count 10 --dry-run` and inspect `ap_engine/output/<session>.json`; (2) `python -m ap_engine --report` to see gaps; (3) real write: set `AP_GENERATION_WRITES_ENABLED=1` and run the same command with `--save`.
+
 Output of every session: `ap_engine/output/<session>.json` (git-ignored). Tests: `pytest tests/ap_engine`.
 
 ## Firestore
@@ -28,3 +33,8 @@ Per-course units, skills, stimulus mix and calculator rule are in `ap_engine/blu
 
 ## Originality
 Prompts require original questions and forbid reproducing College Board material. Checks: independent solver must agree with the key, 5-gram originality check (vs session and optional `AP_REF_DIR`), TF-IDF scenario similarity between questions.
+
+## Cross-session dedupe, coverage report, balancing
+- Dedupe: each new question is checked against existing ones of the same course: identical content hash, then TF-IDF scenario similarity (`pipeline/dedupe.py`). Existing = local `ap_engine/output/*.json` (other sessions) always, plus `ap_questions` read through `store.load_existing` (read-only) when `--save` is used (a Firestore read failure aborts a real save run; in dry runs it is only a warning).
+- Balancing: `planner.plan_course(..., existing=counts)` gives each unit the slots that bring existing + new questions closest to the blueprint weights, and picks the least-covered skill inside a unit. `--course all` plans every course separately against its own gaps.
+- `--report`: per course total, per unit count/target/gap, difficulty vs target mix, uncovered skills. Reads Firestore if `FIREBASE_CREDENTIALS_PATH` is set, else (or on failure, or with `--local`) local session outputs. Targets are relative to the current total, so the gap shows distribution skew, not progress to a fixed quota.

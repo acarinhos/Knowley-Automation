@@ -59,3 +59,12 @@ def save_questions(questions: Iterable[APQuestion], dry_run: bool = True, sessio
         ref.set(build_doc(q, session_id))
         counts["written"] += 1
     return counts
+
+
+def load_existing(course: str | None = None, db=None, collection: str = FIRESTORE_COLLECTION) -> list[dict]:
+    """READ-ONLY: documents of the AP collection (optionally one course). Raises if Firestore is unreachable."""
+    _check_collection(collection)
+    col = (db or get_db()).collection(collection)
+    if course:
+        col = col.where("course", "==", course)
+    return [d.to_dict() for d in col.stream()]
