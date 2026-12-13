@@ -85,7 +85,7 @@ def test_single_form_skill_stem_form_from_code():
 def test_field_docs_filled_by_expected_mapping():
     groups = {
         "pipeline": "id section module difficulty domain skill answer_type visual.svg session_id meta.blueprint_id meta.provider meta.model meta.created_at "
-                    "meta.originality_score",
+                    "meta.originality_score calibration",
         "generator": "passage stem options options.A options.B options.C options.D correct_answer explanation visual visual.spec",
         "derived": "tur reading_level visual_kind calculator est_time_s taxonomy_version",
         "classifier": "passage_topic passage_genre stem_form distractor_types math_topic context solve_steps difficulty_score tags"}

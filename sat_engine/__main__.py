@@ -40,6 +40,8 @@ def main(argv=None) -> int:
     ap.add_argument("--backfill-remediation", action="store_true", help="add gap_subskills/option_diagnostics/remediation/explanation_v2 to existing docs: LLM plan (read-only, --limit/--ids/--plan-out) or `--plan-in PATH [--save]` (no LLM; writes need the env flag)")
     ap.add_argument("--remediation", action=argparse.BooleanOptionalAction, default=True, help="generation: one extra LLM pass per accepted question producing the remediation fields (never blocks acceptance)")
     ap.add_argument("--migrate-taxonomy-v2", action="store_true", help="migrate old docs to taxonomy v2 (1-7 difficulty_score, order_in_module): plan only unless --plan-in PATH --save + env flag")
+    ap.add_argument("--recalibrate-difficulty", action="store_true", help="difficulty calibration from real attempts: plan only (--attempts-in PATH [--plan-out]) unless --plan-in PATH --save + env flag")
+    ap.add_argument("--attempts-in", help="with --recalibrate-difficulty: JSON/JSONL of attempts {question_id,user_id,correct,time_s} or aggregates")
     ap.add_argument("--options-doc", action="store_true", help="write sat_engine/docs/SAT_CATEGORY_OPTIONS.md/.csv (every category and its allowed options) and exit")
     ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
     ap.add_argument("--balance-with-existing", action=argparse.BooleanOptionalAction, default=True,
@@ -99,6 +101,15 @@ def _dispatch(a, ap, providers) -> int:
     if a.options_doc:
         from .optionsdoc import options_doc_files
         print("\n".join(map(str, options_doc_files(Path(__file__).parent / "docs"))))
+        return 0
+    if a.recalibrate_difficulty:  # updates only difficulty_score/difficulty/calibration; never reaches run_session
+        from .calibrate import apply_calibration_plan, recalibrate_difficulty
+        try:
+            r = apply_calibration_plan(a.plan_in, dry_run=not a.save) if a.plan_in else recalibrate_difficulty(a.attempts_in, a.plan_out)
+            print(f"recalibrate-difficulty ({'apply' if a.plan_in else 'PLAN ONLY, nothing written'}): {r}")
+        except Exception as e:  # noqa: BLE001
+            print(f"recalibrate-difficulty failed/refused: {type(e).__name__}: {str(e)[:200]}")
+            return 1
         return 0
     if a.migrate_taxonomy_v2:  # the only command that may overwrite difficulty_score/taxonomy_version; never reaches run_session
         from .migrate_v2 import apply_v2_plan, migrate_taxonomy_v2
