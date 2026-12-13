@@ -1,14 +1,14 @@
 {
  "slug": "ap_world_history",
  "name": "AP World History: Modern",
- "ced": "AP World History: Modern CED (MCQ in sets of 3-4 questions on a stimulus)",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2026 | AP World History: Modern CED, effective Fall 2026 (9 units); MCQ 55 questions/55 min; no calculator",
+ "weights_note": "verified against CED Fall 2026, source: https://apcentral.collegeboard.org/courses/ap-world-history-modern/course (course page 404 at fetch time; figures read from CED PDF https://apcentral.collegeboard.org/media/pdf/ap-world-history-modern-course-and-exam-description.pdf); ranges 8-10/8-10/12-15 x4/8-10 x3 -> midpoints (sum 99) normalized to 100; same 5 MCQ-assessed historical thinking skills (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_the_global_tapestry",
    "number": 1,
    "title": "The Global Tapestry",
-   "weight": 10,
+   "weight": 9,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",
@@ -21,7 +21,7 @@
    "id": "unit_2_networks_of_exchange",
    "number": 2,
    "title": "Networks of Exchange",
-   "weight": 10,
+   "weight": 9,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",
@@ -34,7 +34,7 @@
    "id": "unit_3_land_based_empires",
    "number": 3,
    "title": "Land-Based Empires",
-   "weight": 13,
+   "weight": 14,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",
@@ -47,7 +47,7 @@
    "id": "unit_4_transoceanic_interconnections",
    "number": 4,
    "title": "Transoceanic Interconnections",
-   "weight": 13,
+   "weight": 14,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",
@@ -60,7 +60,7 @@
    "id": "unit_5_revolutions",
    "number": 5,
    "title": "Revolutions",
-   "weight": 13,
+   "weight": 14,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",
@@ -112,7 +112,7 @@
    "id": "unit_9_globalization",
    "number": 9,
    "title": "Globalization",
-   "weight": 10,
+   "weight": 9,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",

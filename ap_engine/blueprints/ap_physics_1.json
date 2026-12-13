@@ -1,46 +1,40 @@
 {
  "slug": "ap_physics_1",
  "name": "AP Physics 1: Algebra-Based",
- "ced": "AP Physics 1 CED (unit list and weights follow the revised course; verify the unit set for the exam year)",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2024 | AP Physics 1 CED, effective Fall 2024; MCQ 42 questions/85 min; four-function, scientific or graphing calculator allowed on both sections",
+ "weights_note": "verified against CED Fall 2024, source: https://apcentral.collegeboard.org/courses/ap-physics-1/course; MCQ weighting ranges 10-15/18-23/18-23/10-15/10-15/5-8/5-8/10-15 -> midpoints (sum 104) normalized to 100; CED lists 3 science practices; exam update announced for May 2027 (MCQ count/timing change, figures not published on page) (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_kinematics",
    "number": 1,
    "title": "Kinematics",
-   "weight": 14,
+   "weight": 12,
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
    "id": "unit_2_force_and_translational_dynamics",
    "number": 2,
    "title": "Force and Translational Dynamics",
-   "weight": 18,
+   "weight": 20,
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
    "id": "unit_3_work_energy_and_power",
    "number": 3,
    "title": "Work, Energy, and Power",
-   "weight": 18,
+   "weight": 20,
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
@@ -51,9 +45,7 @@
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
@@ -64,48 +56,40 @@
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
    "id": "unit_6_energy_and_momentum_of_rotating_systems",
    "number": 6,
    "title": "Energy and Momentum of Rotating Systems",
-   "weight": 5,
+   "weight": 6,
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
    "id": "unit_7_oscillations",
    "number": 7,
    "title": "Oscillations",
-   "weight": 10,
+   "weight": 6,
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   },
   {
    "id": "unit_8_fluids",
    "number": 8,
    "title": "Fluids",
-   "weight": 11,
+   "weight": 12,
    "skills": [
     "creating_representations",
     "mathematical_routines",
-    "scientific_questioning",
-    "data_analysis",
-    "argumentation"
+    "scientific_questioning_and_argumentation"
    ]
   }
  ],
@@ -119,16 +103,8 @@
    "name": "Mathematical Routines"
   },
   {
-   "id": "scientific_questioning",
-   "name": "Scientific Questioning"
-  },
-  {
-   "id": "data_analysis",
-   "name": "Data Analysis"
-  },
-  {
-   "id": "argumentation",
-   "name": "Argumentation"
+   "id": "scientific_questioning_and_argumentation",
+   "name": "Scientific Questioning and Argumentation"
   }
  ],
  "stimulus_mix": {
