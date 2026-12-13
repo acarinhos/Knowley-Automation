@@ -306,6 +306,7 @@ WINDOW, WINDOW_S = 20, 300  # health = last 20 events within 5 minutes
 _SEMS: dict[str, threading.BoundedSemaphore] = {}
 _limits: dict[str, int] = {}
 PERMANENT = {401, 402, 403, 410}  # credits gone / endpoint gone / auth: retrying never helps
+_auth_strikes: collections.Counter = collections.Counter()  # consecutive 401/403 per provider
 _dead: dict[str, str] = {}  # provider -> reason; circuit breaker, disabled for the rest of the process
 _cooldown: dict[str, float] = {}  # provider -> monotonic time until which it is skipped
 _events: dict[str, collections.deque] = {}  # provider -> deque[(t, kind, latency)] kind: ok|429|timeout|err
@@ -317,7 +318,7 @@ log = logging.getLogger("sat_engine.llm")
 
 def reset_health():
     with _hl:
-        _cooldown.clear(); _dead.clear(); _events.clear(); _inflight.clear(); _total429.clear()
+        _cooldown.clear(); _dead.clear(); _auth_strikes.clear(); _events.clear(); _inflight.clear(); _total429.clear()
 
 
 def _sem(name):
@@ -388,6 +389,7 @@ def _call_with_retry(name, prompt, system, images, json_mode, fast_fail=False) -
                         _inflight[name] -= 1
             _record(name, "ok", time.monotonic() - t0)
             _cooldown.pop(name, None)
+            _auth_strikes.pop(name, None)
             return out
         except Exception as e:  # noqa: BLE001 - SDKs raise varied types
             s = _status(e)
@@ -395,11 +397,15 @@ def _call_with_retry(name, prompt, system, images, json_mode, fast_fail=False) -
             timeout = "timeout" in type(e).__name__.lower() or "timed out" in str(e).lower()
             if s in PERMANENT:
                 with _hl:
-                    first = name not in _dead
-                    _dead[name] = f"HTTP {s}"
+                    _auth_strikes[name] += 1
+                    trip = s in (402, 410) or _auth_strikes[name] >= 2  # 401/403 may be transient: need 2 in a row
+                    first = trip and name not in _dead
+                    if trip:
+                        _dead[name] = f"HTTP {s}"
                 if first:
                     log.warning("provider %s disabled for this run: HTTP %s (%s)", name, s, str(e)[:120])
                 raise
+            _auth_strikes.pop(name, None)
             retryable = s == 429 or (s is not None and s >= 500) or timeout
             _record(name, "429" if s == 429 else "timeout" if timeout else "err", time.monotonic() - t0)
             if s == 429 and (wait > 60 or fast_fail or attempt >= MAX_RETRIES):
@@ -456,7 +462,8 @@ def _run(prompt, system, images, providers, json_mode, accept: Callable[[str], o
             msg = f"{type(e).__name__}: {str(e)[:200]}"
             log.warning("provider %s (%s) failed: %s", name, model_for(name), msg)
             errors.append(f"{name}: {msg}")
-    raise LLMError("all providers failed: " + "; ".join(errors))
+    hint = " (disabled providers need credits/keys fixed, then restart the process or call reset_health())" if _dead else ""
+    raise LLMError("all providers failed: " + "; ".join(errors) + hint)
 
 
 def parse_json(text: str):
