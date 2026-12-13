@@ -150,15 +150,34 @@ def open_slots(sid: str, output_dir: Path = OUTPUT_DIR, blueprints=None) -> list
 BALANCE_FIELDS = ("passage_topic", "stem_form", "context", "math_topic", "difficulty_score")
 
 
-def balance_summary(questions) -> tuple[dict, list]:
-    """Per-field distribution of the session's questions + flags, from the same thresholds as `--report` (report.taxonomy_report)."""
-    rep, flags = report_mod.taxonomy_report([q.model_dump() for q in questions])
-    counts = {f: rep[f]["counts"] for f in BALANCE_FIELDS}
-    return counts, [x for x in flags if x.split()[0].rstrip(":") in BALANCE_FIELDS]
+def _existing_as_docs(ex: dict) -> list:
+    """Firestore baseline counts (planner.counts_from_docs shape) -> minimal pseudo-docs, so report.taxonomy_report judges them with the same thresholds."""
+    docs = [{"section": "rw", "passage_topic": t} for t, n in (ex.get("passage_topic") or {}).items() for _ in range(n)]
+    docs += [{"section": "math", "context": t} for t, n in (ex.get("context") or {}).items() for _ in range(n)]
+    docs += [{"section": "math", "skill": sk, "math_topic": t} for sk, c in (ex.get("math_topic") or {}).items() for t, n in c.items() for _ in range(n)]
+    docs += [{"difficulty": tx.band_for(sc), "difficulty_score": sc} for sc, n in (ex.get("difficulty_score") or {}).items() for _ in range(n)]
+    return docs
 
 
-def format_balance(counts: dict, flags: list) -> str:
-    return "\n".join(["balance:"] + [f"  {f}: {c}" for f, c in counts.items() if c] + ["balance flags:"] + ([f"  ! {x}" for x in flags] or ["  none"]))
+def balance_summary(questions, existing=None) -> tuple[dict, list]:
+    """Per-field distribution + flags from the same thresholds as `--report` (report.taxonomy_report). With `existing` (non-empty baseline counts)
+    the passage_topic/context/math_topic/difficulty_score counts and flags are COMBINED (existing + this session); stem_form stays session-only."""
+    docs = [q.model_dump() for q in questions]
+    rep, flags = report_mod.taxonomy_report(docs)
+    if existing and any(existing.get(f) for f in ("passage_topic", "context", "math_topic", "difficulty_score")):
+        srep, sflags = rep, flags
+        rep, flags = report_mod.taxonomy_report(_existing_as_docs(existing) + docs)
+        rep["stem_form"] = srep["stem_form"]
+        flags = [x for x in flags if not x.startswith("stem_form")] + [x for x in sflags if x.startswith("stem_form")]
+    return {f: rep[f]["counts"] for f in BALANCE_FIELDS}, [x for x in flags if x.split()[0].rstrip(":") in BALANCE_FIELDS]
+
+
+def format_balance(counts: dict, flags: list, session_counts: dict | None = None) -> str:
+    """counts = what the flags judge (combined when a baseline was used); session_counts = this session only, printed for reference."""
+    lines = ["balance:" if session_counts is None else "balance (existing + this session):"] + [f"  {f}: {c}" for f, c in counts.items() if c]
+    if session_counts is not None:
+        lines += ["balance (this session only):"] + [f"  {f}: {c}" for f, c in session_counts.items() if c]
+    return "\n".join(lines + ["balance flags:"] + ([f"  ! {x}" for x in flags] or ["  none"]))
 
 
 BASELINE_FIELDS = ("section", "skill", "difficulty", "passage_topic", "context", "math_topic", "difficulty_score")
@@ -345,7 +364,9 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     if report["rejections"]:
         log.info("rejections by reason: %s", report["rejections"])
     report["output"] = str(out)
-    report["balance"], report["balance_flags"] = balance_summary(qs)
+    report["balance"], report["balance_flags"] = balance_summary(qs, existing_counts)
+    if existing_counts:
+        report["balance_session"] = balance_summary(qs)[0]
     progress.balance = report["balance"]
     return report
 

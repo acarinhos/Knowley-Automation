@@ -236,7 +236,7 @@ def _dispatch(a, ap, providers) -> int:
     if a.remediation and "remediation" in r:
         print(f"remediation: ok {r['remediation']['ok']}, failed {r['remediation']['failed']}, already had {r['remediation']['skipped']}, dropped_inconsistent {r['remediation'].get('dropped_inconsistent', 0)}, letter_refs {r['remediation'].get('letter_refs', 0)}")
     if "balance" in r:
-        print(format_balance(r["balance"], r["balance_flags"]))
+        print(format_balance(r["balance"], r["balance_flags"], r.get("balance_session")))
     if a.save and (a.limit or r.get("resumed")):  # limitation: save_questions skips existing docs and cannot read their numbers
         print("WARNING: order_in_module numbering is final only after the whole session is saved in one run (this run was resumed or used --limit)")
     print(f"session={r['session_id']} store={r['store']}")
