@@ -248,7 +248,10 @@ class InFlightTopicTests(unittest.TestCase):
         g2.commit("d2", "questions")
         self.assertIn("Wings", t.recent("Sanat", "Sinema"))  # committed -> recorded, reservation gone
         g3 = DedupGate(led, scope=("Sanat", "Sinema"), topic_tracker=t)
-        g3.check(cand("Which 1927 aviation film was the Academy's first big winner?", "Some other", "Wings"), "en")  # allowed: not rejecting recorded by default
+        with self.assertRaises(DuplicateQuestionError):  # recorded topics are rejected by default
+            g3.check(cand("Which 1927 aviation film was the Academy's first big winner?", "Some other", "Wings"), "en")
+        with patch.dict(os.environ, {"TOPIC_REJECT_RECORDED": "0"}):
+            g3.check(cand("Which 1927 aviation film was the Academy's first big winner?", "Some other", "Wings"), "en")
         g3.release()
 
     def test_switch_off_and_ledger_token_released_on_topic_clash(self):

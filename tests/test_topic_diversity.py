@@ -3,6 +3,7 @@ from unittest.mock import patch
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
+from core.question_ledger import DuplicateQuestionError
 from core.topic_diversity import MAX_TERMS_PER_KEY, SEED_TIMEOUT_S, TopicDiversityTracker, avoid_line, topic_terms
 
 
@@ -106,7 +107,7 @@ class TopicDiversityTests(unittest.TestCase):
         t.seed_from_db(make_db(), "A", "B", question_type="true_false")
         self.assertEqual(reads.count("questions"), 1)
         self.assertEqual(len(reads), 2)
-        self.assertEqual(t._terms[("a", "b")]["kw-questions"][0], 1)  # counter not inflated
+        self.assertEqual(t._terms[("a", "b")]["kw questions"][0], 1)  # counter not inflated
         # typed collection failing: questions is not re-read, typed is retried
         reads.clear()
         t2 = TopicDiversityTracker()
@@ -145,6 +146,87 @@ class TopicDiversityTests(unittest.TestCase):
             summary = h.run(1, count=5)
         self.assertEqual(summary["duplicates"], 1)
         self.assertEqual(rec.call_count, summary["produced"])
+
+
+class HardTopicRejectTests(unittest.TestCase):
+    @staticmethod
+    def cand(entity, answer, q="Some brand new question text number one?"):
+        return {"translations": {"en": {"question": q, "options": {"A": answer, "B": "Other"}}}, "correct_answer": "A", "topic_entity": entity}
+
+    def gate(self, t):
+        from core.question_ledger import DedupGate, QuestionLedger
+        return DedupGate(QuestionLedger(path=None), scope=("Sanat", "Sinema"), topic_tracker=t)
+
+    def test_canon_variants(self):
+        from core.topic_diversity import canon
+        self.assertEqual(canon("Wings (1927 film)"), canon("wings"))
+        self.assertEqual(canon("Wings (1927)"), "wings")
+        self.assertEqual(canon("The Matrix (1999 film)"), "matrix")
+        self.assertEqual(canon("The Jazz Singer"), canon("Jazz Singer"))
+        self.assertEqual(canon("Galápagos"), canon("Galapagos"))
+        self.assertEqual(canon("São Paulo"), canon("Sao Paulo"))
+        self.assertEqual(canon("Star-Wars!"), "star wars")
+        self.assertNotEqual(canon("Star Wars"), canon("Star Trek"))
+        # same-name different entities stay apart: qualifier without a year is kept
+        self.assertNotEqual(canon("Mercury (planet)"), canon("Mercury (element)"))
+        self.assertNotEqual(canon("Paris (film)"), canon("Paris"))
+        self.assertNotEqual(canon("Paris (film)"), canon("Paris (1984 film)"))  # bare '(film)' is deliberately not a year qualifier
+        self.assertNotEqual(canon("The Who"), canon("Who"))
+
+    def test_recorded_entity_variants_rejected_answers_are_soft(self):
+        t = TopicDiversityTracker()
+        t.record_question("Sanat", "Sinema", self.cand("Wings", "Rick Blaine"))  # recorded entity Wings, answer Rick Blaine
+        t.record("Sanat", "Sinema", ["Star Wars"])
+        for entity, answer in [("Wings (1927 film)", "Zzz film"), ("wings", "x1y"), ("Star Wars", "Star Wars")]:
+            with self.assertRaises(DuplicateQuestionError, msg=(entity, answer)):
+                self.gate(t).check(self.cand(entity, answer), "en")
+        for entity, answer in [("Oscar", "Wings"), ("Casablanca", "Rick Blaine"), (None, "Wings"), ("Hiroşima", "Star Wars")]:
+            g = self.gate(t)  # answer-only matches / no clean entity: allowed (soft)
+            g.check(self.cand(entity, answer), "en")
+            g.release()
+        with patch.dict("os.environ", {"TOPIC_REJECT_ANSWER": "1"}):
+            with self.assertRaises(DuplicateQuestionError):
+                self.gate(t).check(self.cand("Oscar", "Wings"), "en")
+        g = self.gate(t)
+        g.check(self.cand("Casablanca", "Rick Blaine"), "en")
+        g.commit("d", "questions")
+        self.assertIn("Casablanca", t.recent("Sanat", "Sinema"))
+
+    def test_switch_off(self):
+        t = TopicDiversityTracker()
+        t.record("Sanat", "Sinema", ["Galapagos Islands"])
+        with self.assertRaises(DuplicateQuestionError):
+            self.gate(t).check(self.cand("Galápagos Islands", "Zzz"), "en")
+        with patch.dict("os.environ", {"TOPIC_REJECT_RECORDED": "0"}):
+            self.gate(t).check(self.cand("Galápagos Islands", "Zzz"), "en")
+
+    def test_rejection_does_not_leak_reservations_and_concurrent_reserve(self):
+        import threading
+        t = TopicDiversityTracker()
+        t.record("A", "B", ["Jaws"])
+        with self.assertRaises(DuplicateQuestionError):
+            t.reserve("A", "B", "Jaws", "Fresh")
+        self.assertEqual(t.recent("A", "B"), ["Jaws"])  # nothing left in flight
+        out, bar = [], threading.Barrier(5)
+
+        def job():
+            bar.wait()
+            try:
+                t.reserve("A", "B", "New Thing", "Answer X")
+                out.append("ok")
+            except DuplicateQuestionError:
+                out.append("dup")
+        ts = [threading.Thread(target=job) for _ in range(5)]
+        [x.start() for x in ts]
+        [x.join() for x in ts]
+        self.assertEqual(sorted(out), ["dup"] * 4 + ["ok"])
+
+    def test_unusable_answer_terms_are_not_reserved(self):
+        t = TopicDiversityTracker()
+        with patch.dict("os.environ", {"TOPIC_REJECT_ANSWER": "1"}):
+            tok = t.reserve("A", "B", "Casablanca", "1927", "Hi")
+            self.assertEqual(t._display[tok][1], ["casablanca"])
+            t.reserve("A", "B", "Other Film", "1927")  # numeric answer never collides
 
 
 if __name__ == "__main__":

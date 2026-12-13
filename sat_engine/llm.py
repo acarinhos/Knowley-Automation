@@ -234,6 +234,24 @@ def _kill_tree(p) -> None:
         pass
 
 
+def _reap(p) -> None:
+    """After a tree kill: drain briefly; a surviving grandchild holding the pipes must not block (was an unbounded communicate())."""
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        log.warning("claude CLI did not exit within 5s after tree kill")
+    except (OSError, ValueError) as e:
+        log.debug("claude reap wait failed: %s", e)
+
+    def _close():  # may block on a pipe held by a surviving grandchild: never on the caller's thread
+        for s in (p.stdin, p.stdout, p.stderr):
+            try:
+                s.close()
+            except (OSError, ValueError, AttributeError):
+                pass
+    threading.Thread(target=_close, daemon=True).start()
+
+
 def _call_claude(prompt, system, images, json_mode):
     exe = claude_cmd() or "claude"
     flags = _claude_flags(exe)
@@ -242,14 +260,14 @@ def _call_claude(prompt, system, images, json_mode):
     cmd += (["--safe-mode"] if "--safe-mode" in flags else []) + (["--strict-mcp-config"] if "--strict-mcp-config" in flags else []) + (["--setting-sources", ""] if "--setting-sources" in flags else [])
     cmd += ["--system-prompt", system] if system else []
     t = _timeout("claude")
-    with tempfile.TemporaryDirectory() as tmp:  # neutral cwd: no project CLAUDE.md / settings are picked up
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # neutral cwd: no project CLAUDE.md / settings are picked up
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                              env=_claude_env(), cwd=tmp, start_new_session=os.name != "nt")
         try:
             out, err = p.communicate(prompt, timeout=t)
         except subprocess.TimeoutExpired:
             _kill_tree(p)
-            p.communicate()
+            _reap(p)
             raise TimeoutError(f"claude CLI timed out after {t:.0f}s") from None
     if p.returncode or not out.strip():
         raise LLMError(f"claude CLI exit {p.returncode}: {(err or out).strip()[:150]}")
@@ -279,7 +297,8 @@ CONCURRENCY = {"nvidia": 4, "claude": 3}  # override: <PROVIDER>_CONCURRENCY
 
 
 def _timeout(name) -> float:
-    return _env_num(f"{name.upper()}_TIMEOUT", PROVIDER_TIMEOUT.get(name, TIMEOUT))
+    t = _env_num(f"{name.upper()}_TIMEOUT", PROVIDER_TIMEOUT.get(name, TIMEOUT))
+    return min(t, 180.0) if name == "claude" else t  # hard cap: one CLI call never exceeds 180s
 
 
 SHORT_COOLDOWN = 120  # cooldowns longer than this (daily quota) are skipped, never waited for

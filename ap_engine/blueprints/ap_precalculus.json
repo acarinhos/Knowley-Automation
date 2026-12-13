@@ -1,8 +1,8 @@
 {
  "slug": "ap_precalculus",
  "name": "AP Precalculus",
- "ced": "AP Precalculus CED (Unit 4 is not assessed on the AP Exam and is omitted; Section I Part A no calculator, Part B graphing calculator)",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2023 | AP Precalculus CED (Unit 4 not assessed on the AP Exam and omitted); MCQ 42 questions: Part A 29 q no calculator, Part B 13 q graphing calculator (13/42 = 0.31)",
+ "weights_note": "verified against CED Fall 2023, source: https://apcentral.collegeboard.org/courses/ap-precalculus/course; ranges 30-40/25-40/30-35 -> midpoints sum 100, rounded to integers; 3 mathematical practices (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_polynomial_and_rational_functions",
@@ -19,7 +19,7 @@
    "id": "unit_2_exponential_and_logarithmic_functions",
    "number": 2,
    "title": "Exponential and Logarithmic Functions",
-   "weight": 30,
+   "weight": 33,
    "skills": [
     "procedural_and_symbolic_fluency",
     "multiple_representations",
@@ -30,7 +30,7 @@
    "id": "unit_3_trigonometric_and_polar_functions",
    "number": 3,
    "title": "Trigonometric and Polar Functions",
-   "weight": 35,
+   "weight": 32,
    "skills": [
     "procedural_and_symbolic_fluency",
     "multiple_representations",
@@ -60,6 +60,6 @@
  },
  "calculator": {
   "policy": "mixed",
-  "allowed_share": 0.3
+  "allowed_share": 0.31
  }
 }

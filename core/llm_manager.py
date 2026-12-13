@@ -414,6 +414,10 @@ def _csv_env(name: str, defaults: List[str]) -> List[str]:
     return values or list(defaults)
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    return os.getenv(name, "1" if default else "0").strip().lower() not in ("0", "false", "no", "off")
+
+
 def _int_env(name: str, default: Optional[int]) -> Optional[int]:
     raw = os.getenv(name)
     if raw is None or not raw.strip():
@@ -430,6 +434,13 @@ def _float_env(name: str, default: float) -> float:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def _groq_reasoning_effort(model_name: str) -> Optional[str]:
+    """GROQ_REASONING_EFFORT (low|medium|high; empty = off). Default: low in English-only mode, unset otherwise. gpt-oss only."""
+    raw = os.getenv("GROQ_REASONING_EFFORT")
+    value = ("low" if english_only_enabled() else "") if raw is None else raw.strip().casefold()
+    return value if value in ("low", "medium", "high") and "gpt-oss" in model_name.casefold() else None
 
 
 def _caused_by_timeout(error: Optional[BaseException]) -> bool:
@@ -674,6 +685,24 @@ def _claude_ready_cache_clear() -> None:
 claude_ready.cache_clear = _claude_ready_cache_clear  # same helper name the lru_cache version had
 
 
+def _reap_process(proc: Any) -> None:
+    """After a tree kill: drain briefly; a surviving grandchild holding the pipes must not block (was an unbounded communicate())."""
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        logger.warning("claude CLI did not exit within 5s after tree kill")
+    except (OSError, ValueError) as e:
+        logger.debug("claude reap wait failed: %s", e)
+
+    def _close():  # may block on a pipe held by a surviving grandchild: never on the caller's thread
+        for s in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                s.close()
+            except (OSError, ValueError, AttributeError):
+                pass
+    threading.Thread(target=_close, daemon=True).start()
+
+
 def _kill_process_tree(proc: Any) -> None:
     try:
         if os.name == "nt":
@@ -755,14 +784,14 @@ def run_claude_cli(system_prompt: str, user_prompt: str, model: str, timeout: fl
     child_env = _claude_child_env()
     if no_thinking:  # measured: adaptive thinking was ~half of a translation call's output tokens (haiku)
         child_env.update(MAX_THINKING_TOKENS="0", CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING="1")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # a surviving grandchild's cwd must not mask the TimeoutError
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 encoding="utf-8", env=child_env, cwd=tmp, start_new_session=os.name != "nt")
         try:
             out, err = proc.communicate(user_prompt + "\n\nRespond with a single valid JSON object only.", timeout=timeout)
         except subprocess.TimeoutExpired:
             _kill_process_tree(proc)
-            proc.communicate()
+            _reap_process(proc)
             raise TimeoutError(f"claude CLI timed out after {timeout:.0f}s") from None
     text = (out or "").strip()
     try:  # --output-format json wraps the answer with stop_reason/usage; plain text is accepted too
@@ -820,6 +849,8 @@ class MultiLLMManager:
         "qwen/qwen3.8-27b",
     ]  # qwen3.6-27b removed: Groq answers 404 model_not_found
     # Live bench (production-size prompts): r7b 11s gen / 15s translation, r-08 ~35s, command-a times out (>90s).
+    # Groq on-demand per-minute input limits seen in production (413 "Limit 7000, Requested 7560" = prompt + max_tokens).
+    GROQ_MODEL_ITPM = {"qwen/qwen3.8-27b": 7000, "openai/gpt-oss-20b": 8000}
     COHERE_MODELS = ["command-r7b-12-2024", "command-r-08-2024", "command-a-03-2025"]
     # Live bench (production-size prompts): bolt-e4b ~11s gen / ~15s translation (occasional invalid JSON);
     # minimax-m3.1-flash valid but 28-47s. gpt-oss-20b times out even on tiny pings; riva-translate is a
@@ -843,6 +874,7 @@ class MultiLLMManager:
         self._provider_limit_until: Dict[str, float] = {}  # wall-clock retry time of a usage-limit cooldown (not a disable)
         self._claude_limit_hits = 0  # consecutive Claude limit errors without a success
         self._primary_timeouts = 0
+        self._provider_timeouts: Dict[str, int] = {}  # consecutive timeouts per non-primary provider (escalating cooldown)
         self.usage: Dict[str, Dict[str, Any]] = {}
         self.last_call: Dict[str, Any] = {}
 
@@ -1007,9 +1039,24 @@ class MultiLLMManager:
         text = re.sub(r"\b(?:sk[-_]|gsk_|nvapi-)[-_A-Za-z0-9]{10,}|\bAIza[-_A-Za-z0-9]{10,}", "[redacted]", text)
         return text[:300]  # truncate only after redaction so a cut key cannot leak
 
+    def _groq_itpm_limits(self) -> Dict[str, int]:
+        """GROQ_MODEL_ITPM plus env override GROQ_MODEL_ITPM_JSON='{"model": 6000}' (a paid tier: raise or set 0 to drop a model)."""
+        limits = dict(self.GROQ_MODEL_ITPM)
+        try:
+            limits.update({str(k): int(v) for k, v in json.loads(os.getenv("GROQ_MODEL_ITPM_JSON") or "{}").items()})
+        except (ValueError, TypeError, AttributeError):
+            logging.warning("GROQ_MODEL_ITPM_JSON geçersiz, yok sayıldı.")
+        return limits
+
     def _call_groq(self, system_prompt: str, user_prompt: str, max_output_tokens: Optional[int] = None) -> str:
         last_error: Optional[Exception] = None
+        max_tokens = max_output_tokens or _int_env("GROQ_MAX_OUTPUT_TOKENS", 1800)
+        est_tokens = int((len(system_prompt) + len(user_prompt)) / 3.4) + max_tokens  # ~3.7 chars/token measured; 3.4 = safety margin
         for model_name in self.groq_models:
+            limit = self._groq_itpm_limits().get(model_name) if _env_flag("GROQ_SKIP_OVERSIZE", True) else None
+            if limit and est_tokens > limit:  # would be a guaranteed 413: do not burn a request on it
+                last_error = last_error or RuntimeError(f"istem ~{est_tokens} token, {model_name} sınırı {limit}")
+                continue
             try:
                 request = {
                     "model": model_name,
@@ -1021,16 +1068,29 @@ class MultiLLMManager:
                     # Free/on-demand Groq hesaplarında istem + azami çıktı
                     # birlikte TPM limitine sayılır. 2048 bu projenin uzun
                     # istemiyle 8000'i az farkla aşıyordu.
-                    "max_tokens": max_output_tokens or _int_env("GROQ_MAX_OUTPUT_TOKENS", 1800),
+                    "max_tokens": max_tokens,
                     "temperature": 0.7,
                 }
+                effort = _groq_reasoning_effort(model_name)
+                if effort:  # gpt-oss reasoning tokens count against max_tokens/TPM: pilot mean 1585 of 1800 for a ~900-token answer
+                    request["reasoning_effort"] = effort
                 headers: Dict[str, Any] = {}
+
+                def send() -> Any:
+                    try:
+                        raw = self.groq_client.chat.completions.with_raw_response.create(**request)
+                        return raw.parse(), dict(raw.headers)
+                    except AttributeError:
+                        return self.groq_client.chat.completions.create(**request), {}
+
                 try:
-                    raw = self.groq_client.chat.completions.with_raw_response.create(**request)
-                    completion = raw.parse()
-                    headers = dict(raw.headers)
-                except AttributeError:
-                    completion = self.groq_client.chat.completions.create(**request)
+                    completion, headers = send()
+                except Exception as first:
+                    if ("reasoning_effort" not in request or getattr(first, "status_code", None) != 400
+                            or "reasoning_effort" not in str(first)):
+                        raise
+                    request.pop("reasoning_effort")  # model/API rejects the parameter: once without it
+                    completion, headers = send()
                 usage = getattr(completion, "usage", None)
                 self._record_success(
                     "groq",
@@ -1071,7 +1131,9 @@ class MultiLLMManager:
                     model=model_name,
                     messages=[
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": f"{user_prompt}\n\nNOT: Yalnızca ham JSON nesnesi döndür."},
+                        {"role": "user", "content": f"{user_prompt}\n\n" + (
+                            "NOTE: Return only the raw JSON object." if english_only_enabled()  # a Turkish tail pulled answers into Turkish
+                            else "NOT: Yalnızca ham JSON nesnesi döndür.")},
                     ],
                     response_format={"type": "json_object"},
                     # command-r/r7b reject max_tokens > 4096 with HTTP 400 (7-language translation asks for ~4900).
@@ -1245,7 +1307,7 @@ class MultiLLMManager:
         if fast and os.getenv("CLAUDE_TRANSLATION_THINKING", "").strip().casefold() not in {"1", "true", "yes", "on"}:
             effort_kw["no_thinking"] = True  # translation needs no reasoning; CLAUDE_TRANSLATION_THINKING=1 restores it
         last_error: Optional[Exception] = None
-        timeout = _float_env("CLAUDE_TIMEOUT_SECONDS", 120.0)  # 7-language translation batches exceed 60s
+        timeout = min(_float_env("CLAUDE_TIMEOUT_SECONDS", 120.0), 180.0)  # hard cap 180s; 7-language translation batches exceed 60s
         models = self.claude_models
         translation_models: List[str] = []
         # OPT-IN only (default: none -> normal claude_models, i.e. haiku = Haiku 5.5). claude-haiku-4-5 honours the thinking-off
@@ -1360,7 +1422,7 @@ class MultiLLMManager:
                     # Large structured question prompts often take longer than
                     # 12s on the shared inference endpoint; allow an actual
                     # response before this provider is marked failed.
-                    timeout=min(_float_env("NVIDIA_TIMEOUT_SECONDS", 30.0), request_timeout or 1e9),
+                    timeout=min(_float_env("NVIDIA_TIMEOUT_SECONDS", 20.0 if english_only_enabled() else 30.0), request_timeout or 1e9),
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -1549,6 +1611,7 @@ class MultiLLMManager:
                         self._claude_limit_hits = 0
                     if provider == self.primary_provider:
                         self._primary_timeouts = 0
+                    self._provider_timeouts.pop(provider, None)
                 return data
             except Exception as exc:
                 self._record_error(provider, exc)
@@ -1588,6 +1651,14 @@ class MultiLLMManager:
                             self._primary_timeouts = self._primary_timeouts + 1 if _is_timeout_error(exc) else 0
                         if self._primary_timeouts >= 2:
                             cooldown = max(cooldown, int(_float_env("PRIMARY_TIMEOUT_COOLDOWN_SECONDS", 300.0)))
+                    elif _caused_by_timeout(exc) and not (fast and provider == "gemini"):  # fast Gemini keeps its deliberate 5s cooldown
+                        # Pilot: NVIDIA burned 74 x 30s and Cohere 65 x 45s on timeouts, each retried after a flat 60s.
+                        # Consecutive timeouts double the cooldown (60, 120, 240, capped); a success resets it. Never a disable.
+                        # Concurrent workers hitting the same slow provider in one wave count once (like the 429 path).
+                        count = self._provider_timeouts.get(provider, 0)
+                        if not in_prior_cooldown:
+                            count = self._provider_timeouts[provider] = count + 1
+                        cooldown = max(cooldown, min(int(_float_env("TIMEOUT_COOLDOWN_MAX_SECONDS", 300.0)), 60 * 2 ** (max(count, 1) - 1)))
                     if billing:
                         self._provider_cooldown_until.pop(provider, None)  # disabled, never a cooldown/retry loop
                     else:

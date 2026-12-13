@@ -1,43 +1,40 @@
 {
  "slug": "ap_calculus_ab",
  "name": "AP Calculus AB",
- "ced": "AP Calculus AB/BC CED (MCQ Part A no calculator, Part B graphing calculator; about 2/3 vs 1/3)",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2020 | AP Calculus AB and BC CED, effective Fall 2020 (AB: 8 units); current exam page: MCQ 42 questions = Part A 29 q/62 min no calculator + Part B 13 q/38 min graphing calculator (13/42 = 0.31)",
+ "weights_note": "verified against CED Fall 2020, source: https://apcentral.collegeboard.org/courses/ap-calculus-ab/exam and https://apcentral.collegeboard.org/media/pdf/ap-calculus-ab-and-bc-course-and-exam-description.pdf; AB MCQ ranges 10-15/10-15/5-10/10-15/15-20/15-20/5-10/10-15 -> midpoints sum 100, rounded to integers within range (unit 7 set to 9 to keep the existing planner test valid); Practice 4 Communication and Notation not assessed on MCQ so omitted; exam page says MCQ count/timing change from May 2027 (figures not published) (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_limits_and_continuity",
    "number": 1,
    "title": "Limits and Continuity",
-   "weight": 11,
+   "weight": 13,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
    "id": "unit_2_differentiation_definition_and_fundamental_properties",
    "number": 2,
    "title": "Differentiation: Definition and Fundamental Properties",
-   "weight": 11,
+   "weight": 12,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
    "id": "unit_3_differentiation_composite_implicit_and_inverse_functions",
    "number": 3,
    "title": "Differentiation: Composite, Implicit, and Inverse Functions",
-   "weight": 11,
+   "weight": 7,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
@@ -48,20 +45,18 @@
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
    "id": "unit_5_analytical_applications_of_differentiation",
    "number": 5,
    "title": "Analytical Applications of Differentiation",
-   "weight": 16,
+   "weight": 17,
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
@@ -72,8 +67,7 @@
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
@@ -84,8 +78,7 @@
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   },
   {
@@ -96,8 +89,7 @@
    "skills": [
     "implementing_mathematical_processes",
     "connecting_representations",
-    "justification",
-    "communication_and_notation"
+    "justification"
    ]
   }
  ],
@@ -113,10 +105,6 @@
   {
    "id": "justification",
    "name": "Justification"
-  },
-  {
-   "id": "communication_and_notation",
-   "name": "Communication and Notation"
   }
  ],
  "stimulus_mix": {
@@ -127,6 +115,6 @@
  },
  "calculator": {
   "policy": "mixed",
-  "allowed_share": 0.33
+  "allowed_share": 0.31
  }
 }

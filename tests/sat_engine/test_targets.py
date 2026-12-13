@@ -130,7 +130,7 @@ def test_old_scale_score_is_mapped_not_clamped(monkeypatch):
 
 def _run(tmp_path, **kw):
     kw = {"sections": ("rw",), "seed": 3, "limit": 2, "output_dir": tmp_path, "blueprints": [], "store": FakeStore(),
-          "checker": OriginalityChecker(refs=[]), "workers": 1, **kw}
+          "checker": OriginalityChecker(refs=[]), "workers": 1, "remediation": False, **kw}
     return session.run_session(**kw)
 
 
@@ -239,3 +239,34 @@ def test_cli_balance_with_existing_flag(monkeypatch, tmp_path, argv, want):
     monkeypatch.setattr(cli, "OUTPUT_DIR", tmp_path)
     assert cli.main(["--seed", "1", *argv]) == 0
     assert bool(reads) is want and (got["existing_counts"] is not None) is want
+
+
+class _Q:
+    def __init__(self, **d):
+        self.d = d
+
+    def model_dump(self):
+        return self.d
+
+
+def _math_qs(n):
+    return [_Q(section="math", context="pure_math") for _ in range(n)]
+
+
+def test_balance_without_existing_is_session_only():
+    counts, flags = session.balance_summary(_math_qs(41))
+    assert counts["context"] == {"pure_math": 41} and any("context pure_math outside" in x and "41/41" in x for x in flags)
+    assert session.balance_summary(_math_qs(41), None) == (counts, flags) == session.balance_summary(_math_qs(41), {})
+    assert "this session only" not in session.format_balance(counts, flags)
+
+
+def test_balance_judges_combined_distribution_with_existing():
+    ex = {"context": Counter(pure_math=50, science=25, real_life=25)}
+    counts, flags = session.balance_summary(_math_qs(40), ex)  # 90/140 = 64%: inside 60-80% (session-only would be 100%)
+    assert counts["context"]["pure_math"] == 90 and not any("pure_math outside" in x for x in flags)
+    # 9001-like: bank 38/109 pure_math + 41 new pure_math -> 79/150 (53%), judged combined
+    ex = {"context": Counter(pure_math=38, science=40, real_life=31)}
+    counts, flags = session.balance_summary(_math_qs(41), ex)
+    assert counts["context"]["pure_math"] == 79 and any("pure_math outside" in x and "79/150" in x for x in flags)
+    txt = session.format_balance(counts, flags, session.balance_summary(_math_qs(41))[0])
+    assert "existing + this session" in txt and "this session only" in txt

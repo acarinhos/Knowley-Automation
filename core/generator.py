@@ -30,6 +30,9 @@ except Exception:
 from core.llm_manager import AllProvidersCoolingDown, MultiLLMManager
 from core.stage_timing import stage
 from core.english_only import english_only_enabled
+from core.prompt_en import (
+    SYSTEM_PROMPT_EN, build_prompt_en, compact_prompt_enabled, expand_compact_payload, feedback_line, max_output_tokens,
+)
 from core.answer_verifier import verify_answer, verify_enabled
 from core.text_quality import clean_topic_entity
 from core.question_gate import quarantine_enabled, validate_question
@@ -265,12 +268,127 @@ def validate_question_type_structure(q: "GeneratedQuestion", true_false_answer: 
             raise ValueError("true_false önermesi planlanan doğru/yanlış dengesine uymuyor.")
 
 
+_DIFFICULTY_SYNONYMS = {"easy": "Kolay", "medium": "Orta", "moderate": "Orta", "hard": "Zor", "difficult": "Zor"}
+
+
+def _tr_difficulty(value: Any) -> Any:
+    """'Medium' -> 'Orta' etc.; anything unrecognised is returned unchanged so validation still rejects it."""
+    return _DIFFICULTY_SYNONYMS.get(value.strip().casefold(), value) if isinstance(value, str) else value
+
+
+def _normalize_difficulty_labels(data: Dict[str, Any]) -> None:
+    for key in ("difficulty", "difficulty_local", "difficulty_global"):
+        if key in data:
+            data[key] = _tr_difficulty(data[key])
+    for container, field in (("difficulty_profile", "label"), ("difficulty_meta", "level")):
+        block = data.get(container)
+        for scope in ("local", "global"):
+            node = block.get(scope) if isinstance(block, dict) else None
+            if isinstance(node, dict) and field in node:
+                node[field] = _tr_difficulty(node[field])
+
+
+DISTRACTOR_REPAIRS = {"count": 0}  # process-wide: how many payloads needed an index repair (surfaced in the warning log)
+
+
+def _options_named_in_trap_note(data: Dict[str, Any], candidates: List[int]) -> Optional[int]:
+    """Index of the single candidate wrong option whose text the distractor_trap_note explicitly mentions, else None."""
+    note = str(data.get("distractor_trap_note") or "").casefold()
+    translations = data.get("translations")
+    content = next((c for c in translations.values() if isinstance(c, dict)), {}) if isinstance(translations, dict) else {}
+    options = content.get("options") if isinstance(content, dict) else None
+    if not note or not isinstance(options, dict):
+        return None
+    named = [i for i in candidates if len(str(options.get("ABCD"[i]) or "").strip()) >= 3
+             and str(options.get("ABCD"[i])).strip().casefold() in note]
+    return named[0] if len(named) == 1 else None
+
+
+def repair_distractor_indices(data: Dict[str, Any]) -> None:
+    """Weak models drop or botch weakest/strongest_distractor_index (43 rejected attempts in the 50-question pilot).
+    Valid values are kept; letters/digit strings are converted; only missing/invalid ones are filled with a
+    distinct wrong option (a harmless default: never the correct answer). Not for true/false (indices are null there)."""
+    letter = str(data.get("correct_answer") or "")
+    if letter not in ("A", "B", "C", "D"):
+        return
+    correct, wrong = "ABCD".index(letter), [i for i in range(4) if i != "ABCD".index(letter)]
+
+    def as_index(value: Any) -> Optional[int]:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, str):
+            value = "ABCD".find(value.strip().upper()) if value.strip().upper() in ("A", "B", "C", "D") else value.strip()
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            return None
+        return value if value in wrong else None
+
+    weakest, strongest = as_index(data.get("weakest_distractor_index")), as_index(data.get("strongest_distractor_index"))
+    if weakest is not None and weakest == strongest:
+        strongest = None
+    spare = [i for i in wrong if i not in (weakest, strongest)]
+    if strongest is None:
+        mentioned = _options_named_in_trap_note(data, [i for i in spare if i != weakest])
+        if mentioned is not None:
+            strongest = mentioned
+            spare.remove(mentioned)
+    if weakest is None:
+        weakest = spare.pop(0)
+    if strongest is None:
+        strongest = spare.pop(-1)
+    if (data.get("weakest_distractor_index"), data.get("strongest_distractor_index")) != (weakest, strongest):
+        DISTRACTOR_REPAIRS["count"] += 1
+        logging.warning("weakest/strongest_distractor_index eksik/geçersizdi; yanlış seçeneklerle dolduruldu: %s/%s (toplam onarım: %d)",
+                        weakest, strongest, DISTRACTOR_REPAIRS["count"])
+    data["weakest_distractor_index"], data["strongest_distractor_index"] = weakest, strongest
+
+
+def _repair_answer_and_profile(data: Dict[str, Any]) -> None:
+    """Pilot: 3 rejected attempts had no usable `correct_answer` (model used correct_option / 'Option B') and 2 had no
+    difficulty_profile. Recover the letter from an alias, rebuild the profile from the flat difficulty fields; never invent either."""
+    for key in ("correct_answer", "correct_option", "answer", "correct"):
+        match = re.fullmatch(r"\W*(?:(?:OPTION|CHOICE|ANSWER)\s+)?([A-D])\W*", str(data.get(key) or "").strip().upper())
+        if match:
+            data["correct_answer"] = match.group(1)
+            break
+    profile = data.get("difficulty_profile")
+    if isinstance(profile, dict) and profile.get("local"):
+        return
+    label, score = data.get("difficulty_local"), data.get("difficulty_local_score")
+    if label is not None and score is not None:
+        global_label, global_score = data.get("difficulty_global"), data.get("difficulty_global_score")
+        data["difficulty_profile"] = {
+            "local": {"label": label, "score": score},
+            "global": {"label": global_label, "score": global_score} if global_label is not None and global_score is not None else None,
+        }
+
+
+def _sync_single_language_skill_fields(data: Dict[str, Any], translations: Dict[str, Any]) -> None:
+    """hint/keyword/distractor_trap_note/binary_fallback live at the root AND inside the source locale; models fill only one
+    of them. With a single locale (English-only) copy whichever exists to the other (4 pilot rejections)."""
+    if len(translations) != 1:
+        return
+    content = next(iter(translations.values()))
+    if not isinstance(content, dict):
+        return
+    for field in ("hint", "keyword", "distractor_trap_note", "binary_fallback"):
+        inner, outer = content.get(field), data.get(field)
+        if not str(inner.get("statement") if isinstance(inner, dict) else inner or "").strip() and outer:
+            content[field] = outer
+        elif not str(outer.get("statement") if isinstance(outer, dict) else outer or "").strip() and inner:
+            data[field] = inner
+
+
 def normalize_generated_payload(data: Dict[str, Any], fallback_filter_tag: str) -> Dict[str, Any]:
     """Harmless omissions from otherwise usable JSON should not trigger another API call."""
+    _normalize_difficulty_labels(data)
+    _repair_answer_and_profile(data)
     translations = data.get("translations")
     correct = str(data.get("correct_answer") or "A")
     if not isinstance(translations, dict):
         return data
+    _sync_single_language_skill_fields(data, translations)
     for content in translations.values():
         if not isinstance(content, dict):
             continue
@@ -794,85 +912,34 @@ Kriterler:
 {difficulty_instruction}
 {visual_instruction}
 {type_instruction}
-[ZORUNLU FORMAT VE UZUNLUK KURALI - MOBILE TRIVIA STANDARTI]:
-- Soru kökü EN FAZLA 20-25 kelime (150 karakter) olmalıdır. Paragraf yazmak KESİNLİKLE YASAKTIR.
-- Doğrudan Anlatım: "Uzun yıllar boyunca...", "...tarafından verilen nişanla ödüllendirilen...", "...yılında yayımlanan karara göre..." gibi gereksiz dolgu cümleleri kurulamaz.
-- Temel Bilgi İlkesi: Sorular ansiklopedik dipnotları değil; ilgili konunun en çok bilinen, en ayırt edici ana özelliğini hedefler.
-- Soruyu herkesin anlayabileceği, konunun en bilinen ve temel anahtarı üzerinden tek nefeste sor. Mobil ekranda tek bakışta anlaşılmalıdır.
+[ZORUNLU FORMAT]: Soru kökü EN FAZLA 20-25 kelime (150 karakter); paragraf, dolgu cümlesi ve ansiklopedik dipnot YASAK; konunun en bilinen ana özelliğini tek nefeste sor.
 
-[TEMELDEN BAŞLAMA VE HALKIN BİLGİSİNE UYGUNLUK KURALI]:
-- Sorular daima TEMELDEN başlamalıdır! Her kategoride halkın gündelik genel kültürüne ve genel bilgisine uygun temel yapı taşları sorulmalıdır.
-- Temel ve Sağlam Sorular Kesinlikle Teşvik Edilir:
-  * Bir ülkenin başkentini sormak (ör. "Avustralya'nın başkenti neresidir?", "Japonya'nın başkenti hangisidir?"),
-  * Bir ülkenin bayrağını, renklerini ve sembollerini sormak (ör. "Bayrağında akçaağaç yaprağı olan ülke hangisidir?"),
-  * Coğrafyada en bilinen dağ, nehir, göl, kıta ve boğazları sormak,
-  * Tarihte kurucu liderleri, başkentleri ve dönüm noktası zaferleri/olayları sormak,
-  * Bilimde temel formülleri (H2O, yerçekimi, fotosentez, gezegenler) sormak,
-  * Sporda temel kuralları, efsane şampiyonlukları ve dünyaca ünlü sporcuları sormak,
-  * Sanatta Mona Lisa, Eyfel Kulesi, Kolezyum gibi dünyaca bilinen eserleri sormak.
-- Sorular halkın genel kültür seviyesine uygun, anlaşılır, bilindiğinde oyuncuya keyif ve tatmin veren sorulardan oluşmalıdır. Kimsenin bilmediği aşırı niş akademik dipnotlardan KESİNLİKLE kaçınılmalıdır.
+[TEMELDEN BAŞLAMA VE HALKIN BİLGİSİNE UYGUNLUK KURALI]: Sorular TEMELDEN başlamalı, halkın genel kültürüne uygun olmalıdır (ör. ülkenin başkentini sormak, bayrağını ve sembollerini sormak, en bilinen dağ/nehir/göl, kurucu liderler, temel formüller, efsane sporcular, dünyaca bilinen eserler). Kimsenin bilmediği niş akademik dipnotlardan KESİNLİKLE kaçın; Zor (9-10) sorular bile genel entelektüel düzeyde bilinirliği olan konulardan seçilmeli.
 
-AŞIRI ZORLUK (ULTRA-HARD) ENGELİ VE GENEL BİLİNİRLİK KURALI:
-- Aşırı niş veya cevabı imkansız ultra-zor akademik detaylardan kaçın. Zor sorular da genel entelektüel düzeyde çözülebilir olmalıdır.
-- Zor (9-10) sorular dahi ilgili konunun/ülkenin literatüründe veya popüler kültüründe saygın, genel entelektüel bilinirliği olan nitelikli dönüm noktalarından seçilmelidir.
-- Akademisyen düzeyinde ezoterik veya kimsenin bilmediği aşırı niş detaylardan kesinlikle kaçın.
-
-EVRENSEL "KÜLTÜREL TANINIRLIK & TRIVIA" STANDARTI (ANTİ-BÜROKRASİ PROMPT KURALI):
-- 20 kategorinin hiçbirinde resmi rapor maddeleri, kanun numaraları/fıkraları, tebliğler, bakanlık strateji metinleri veya kimsenin bilmediği bürokratik evraklar üzerinden soru ÜRETİLMEYECEKTİR.
-- Üretilen tüm sorular genel dünya literatürüne mal olmuş, ikonik, akıl yürütmeye dayalı, merak uyandırıcı ve uluslararası popüler yarışma (Trivia) formatında (Kim Milyoner Olmak İster, Jeopardy, Trivial Pursuit) olmalıdır.
-
-KESİN YASAKLI KALIPLAR VE EVRAK KELİMELERİ (KARA LİSTE):
-- ❌ Yasaklı Sözcükler: "Strateji belgesi", "eylem planı", "kalkınma raporu", "kanun maddesi", "kanun fıkrası", "yönetmelik", "resmi bülten", "bakanlık kararı", "yıllık bütçe yüzdesi", "ulusal yol haritası", "genelge".
-- ❌ Yasaklı Mantık: Bir ülkenin yalnızca bürokratlarının veya kamu kurumu çalışanlarının bildiği iç idari detaylar soru yapılamaz.
+EVRENSEL "KÜLTÜREL TANINIRLIK & TRIVIA" STANDARTI (ANTİ-BÜROKRASİ PROMPT KURALI): Resmi rapor/kanun maddesi/yönetmelik/strateji belgesi/genelge/bakanlık kararı gibi bürokratik evraklardan soru ÜRETME; sorular ikonik, akıl yürütmeye dayalı, Kim Milyoner Olmak İster / Jeopardy / Trivial Pursuit formatında olmalıdır.
 
 ZORUNLU KENDİ KENDİNİ DOĞRULAMA (SELF-VERIFICATION KURALI):
 "{SELF_VERIFICATION_RULE}"
 
-[KARAKTER YETENEKLERİ İÇİN SORU YARDIMCI ALANLARI]:
-- `weakest_distractor_index` ve `strongest_distractor_index` 0 tabanlı seçenek indeksidir: A=0, B=1, C=2, D=3. İkisi de doğru cevaptan farklı yanlış seçenekleri göstermelidir ve `weakest_distractor_index` ile `strongest_distractor_index` birbirinden FARKLI olmalıdır (üçü de farklı indeks).
-- `hint` cevabı doğrudan söylemeyen kısa, yararlı bir ipucu; `keyword` soru kökündeki gerçek kilit ifade; `distractor_trap_note` en güçlü yanlış seçeneğin neden yanlış olduğunu açıklar. Bunları HER hedef dilin çevirisinde doğal biçimde yaz. Kök düzeydeki `hint`, `keyword`, `distractor_trap_note` ve `explanation` kaynak dilde ({language_instruction}) yazılmalı; hedef dil Türkçe değilse ASLA Türkçe yazma.
-- `topic_entity`: sorunun ana konusu olan TEK özel ad/kavram (İngilizce, en fazla 4 kelime). Açıklama, virgül, "global" veya kelime sayısı yazma; cevap farklı olsa bile konu neyse o.
-- `binary_fallback` her hedef dilde doğru/yanlış biçimine çevrilebilen tek bir önerme ve bu önermenin doğruluğunu gösteren `is_true` içerir.
-- `logical_order`, yalnızca seçeneklerin gerçekten sıralanabileceği sorularda A-D'nin 0 tabanlı indekslerinden oluşan tam bir permütasyondur; uygun değilse null.
-- `option_difficulty_order`, seçeneklerin hedef kitle için en kolay tanınandan en zor tanınana doğru A-D indeks permütasyonudur; güvenilir biçimde sıralanamıyorsa null bırak.
-- Her dil için `simplified_question` alanında soru kökünü aynı olguları, koşulları ve cevap eşleşmesini koruyarak daha sade yaz. `clarified_options` içinde A-D seçeneklerini daha açık anlat; seçenek anahtarlarını ve doğru cevabı değiştirme.
-- `simplified_question` ve `clarified_options` bütün istenen dillerde doldurulmalıdır; belirsiz soruda sadeleştirme yaparken yeni ipucu veya cevap ekleme.
-- Bu yardımcı metinler her dilin `translations` nesnesinde yer almalı; kök düzeyindeki aynı alanlar seçilmiş kaynak dilde tutulmalı.
-- `base_points` 100 olmalı. `difficulty`, soru global ise `difficulty_global`, yerel ise `difficulty_local` ile eşleşmeli.
-- `community_distribution` statik üretilmez; canlı oyuncu oylarından sunucu tarafında hesaplandığı için null bırakılır.
+[ÇIKTI DİLİ]: Çıktının hedef dili: {language_instruction}. `question`, `options`, `explanation`, `hint`, `keyword`, `distractor_trap_note`, `simplified_question`, `binary_fallback.statement` TAMAMEN bu dilde yazılmalı; bu istem Türkçe olsa da Türkçe kelime/karakter KULLANMA (hedef dil Türkçe değilse).
+
+[YARDIMCI ALANLAR]:
+- `weakest_distractor_index` ve `strongest_distractor_index` 0 tabanlı indekstir (A=0, B=1, C=2, D=3); ikisi de doğru cevaptan FARKLI yanlış seçenekleri gösterir ve birbirinden farklıdır.
+- `hint` cevabı söylemeyen kısa ipucu; `keyword` soru kökündeki kilit ifade; `distractor_trap_note` en güçlü yanlış seçeneğin neden yanlış olduğu. Kök düzeydeki `hint`, `keyword`, `distractor_trap_note` ve `explanation` kaynak dilde ({language_instruction}) yazılmalı; hedef dil Türkçe değilse ASLA Türkçe yazma.
+- `explanation` doğru şıkkı harfle anacaksa şemadaki `correct_answer` ile AYNI harfi kullanmalıdır.
+- `topic_entity`: sorunun ana konusu olan TEK özel ad/kavram (İngilizce, en fazla 4 kelime). Açıklama, virgül, "global" yazma; cevap farklı olsa bile konu neyse o.
+- `binary_fallback`: soruyu doğru/yanlış önermesine çeviren tek önerme ve `is_true`.
+- `logical_order`: yalnızca seçenekler gerçekten sıralanabiliyorsa A-D'nin 0 tabanlı tam permütasyonu, yoksa null. `option_difficulty_order`: seçeneklerin en kolay tanınandan en zora A-D indeks permütasyonu; güvenilir değilse null.
+- `simplified_question` soru kökünü aynı olguları koruyarak sadeleştirir; `clarified_options` A-D seçeneklerini daha açık anlatır (anahtarları ve doğru cevabı değiştirme, yeni ipucu ekleme). Her dilin `translations` nesnesinde yer alır; kök alanlar kaynak dilde tutulur.
+- `base_points` 100; `difficulty`, global soruda `difficulty_global`, yerelde `difficulty_local` ile eşleşir; `community_distribution` null.
 
 Kategoriye özgü ayrıntılı trivia örnekleri ve anti-bürokrasi kuralları sistem
 talimatında zaten verilmiştir; aynı kuralları eksiksiz uygula.
 
-ZORLUK DEĞERLENDİRME VE 4 DİNAMİK SENARYO KURALI:
-Model olarak sorunun içeriğini ve hedef kitlesini analiz ederek aşağıdaki 4 senaryodan hangisine uyduğunu tespit et; hem `local` hem de `global` zorluk ve puanını dinamik olarak ata.
-Hiçbir zorluk seviyesini varsayılan (default) kabul etme! `global` seviyesi de soruya göre "Kolay", "Orta" veya "Zor" olabilmeli ve skoru (1-10) gerçek küresel bilinirliğe göre atanmalıdır.
-
-1. **Evrensel Kolay (Global: Kolay | Local: Kolay):**
-   - Tüm dünyada ve yerelde hemen herkesin bildiği popüler kültür, temel coğrafya veya genel kültür soruları.
-   - Örnekler: "Fransa'nın başkenti neresidir?", "Güneş sisteminin en büyük gezegeni hangisidir?", "Titanic filminin yönetmeni kimdir?"
-   - Skor Aralığı: Local: 1-4 | Global: 1-4
-
-2. **Küresel Orta / Popüler (Global: Orta | Local: Kolay veya Orta):**
-   - Dünya çapında tanınan ama temel düzeyin bir tık üstündeki spor, sinema, tarih veya bilim soruları.
-   - Örnekler: "Real Madrid'in Şampiyonlar Ligi şampiyonlukları", "Mitoz bölünme evreleri", "Newton'ın hareket yasaları".
-   - Skor Aralığı: Local: 2-6 | Global: 5-8
-
-3. **Yerel Niş / Küresel Zor (Global: Zor | Local: Kolay veya Orta):**
-   - Sadece o ülkenin ({country_rule}) vatandaşlarının bilebileceği yerel ligler, yerel diziler, mahalli tarih veya yazarlar.
-   - Örnekler: "Türkiye Süper Liginde 2010 şampiyonu kimdir?", "İspanya yerel bayramı La Tomatina hangi kasabada kutlanır?"
-   - Skor Aralığı: Local: 1-6 | Global: 9-10
-
-4. **Evrensel İleri Düzey (Global: Zor | Local: Zor):**
-   - Dünyanın her yerinde uzmanlık, saygın genel entelektüel derinlik gerektiren sorular.
-   - Örnekler: "Kuantum elektrodinamiğinde Feynman diyagramları", "17. yüzyıl Avrupa felsefesi epistemoloji detayları".
-   - Skor Aralığı: Local: 9-10 | Global: 9-10
-
-Etiket ve Puan Eşleşme Skalası:
-- "Kolay": 1 - 4 puan
-- "Orta": 5 - 8 puan
-- "Zor": 9 - 10 puan
-Seçilen etiket ile puan birbiriyle kesinlikle uyumlu tam sayılar olmalıdır.
+ZORLUK DEĞERLENDİRME: Sorunun gerçek bilinirliğine göre `local` ve `global` etiket+puanı ayrı ve dinamik ata (varsayılan kabul etme); `global` da Kolay/Orta/Zor olabilir.
+- Evrensel Kolay (herkesin bildiği; Local 1-4, Global 1-4) | Küresel Orta/Popüler (dünyaca tanınan ama temelin üstü; Local 2-6, Global 5-8)
+- Yerel Niş / Küresel Zor (sadece {country_rule} vatandaşlarının bildiği; Local 1-6, Global 9-10) | Evrensel İleri Düzey (uzmanlık gerektiren; Local 9-10, Global 9-10)
+Etiket-puan skalası: Kolay 1-4, Orta 5-8, Zor 9-10; etiket ve puan kesinlikle uyumlu tam sayılar olmalıdır.
 
 Zorunlu JSON Şeması:
 {{
@@ -1133,7 +1200,8 @@ def generate_question_with_fallback(
     if not target_score:
         target_score = diff_balancer.get_balanced_score_for_level(str(target_diff))
 
-    prompt = build_prompt(
+    compact = english_only and compact_prompt_enabled()  # all-English flat-JSON prompt (core/prompt_en.py); multilingual mode untouched
+    prompt = (build_prompt_en if compact else build_prompt)(
         primary_category=primary_category,
         target_subcategory=target_subcategory,
         secondary_category=secondary_category,
@@ -1164,8 +1232,21 @@ def generate_question_with_fallback(
     for attempt in range(1, max_retries + 1):
         try:
             with stage("llm_generate"):
-                data = active_llm_manager.generate_trivia(SYSTEM_PROMPT, prompt)
+                data = (
+                    active_llm_manager.generate_trivia(SYSTEM_PROMPT_EN, prompt, max_output_tokens=max_output_tokens())
+                    if compact else active_llm_manager.generate_trivia(SYSTEM_PROMPT, prompt)
+                )
             provider_name = str(data.get("_provider", "GEMINI")).upper()
+            if compact:  # flat model JSON -> full payload; plan fields come from code, not from the model
+                data = expand_compact_payload(
+                    data, primary_category=primary_category, secondary_category=secondary_category,
+                    target_subcategory=target_subcategory, scope=final_scope, country=final_country,
+                    country_code=final_country_code, credit=final_country_credit, global_eligible=final_is_global_eligible,
+                    target_diff=DifficultyBalancer.normalize_level(target_diff), target_score=target_score,
+                    target_global_difficulty=target_global_difficulty, target_global_score=target_global_score,
+                    question_type=question_type, true_false_answer=true_false_answer, visual=visual_question,
+                    version=QUESTION_SCHEMA_VERSION,
+                )
             data = normalize_generated_payload(
                 data,
                 str(target_subcategory or primary_category),
@@ -1174,6 +1255,8 @@ def generate_question_with_fallback(
             if question_type == TRUE_FALSE:
                 for key in ("weakest_distractor_index", "strongest_distractor_index", "logical_order", "option_difficulty_order"):
                     data[key] = None
+            else:
+                repair_distractor_indices(data)
             if question_type == FILL_BLANK:
                 _normalize_blank_fields(data.get("translations"))
             candidate_q = GeneratedQuestion.model_validate(data)
@@ -1198,7 +1281,7 @@ def generate_question_with_fallback(
             source_content = candidate_q.translations[source_language].model_dump()
             if question_type != TRUE_FALSE and verify_enabled():  # optional LLM fact check, before any translation spend
                 with stage("verify"):
-                    verify_answer(active_llm_manager, source_content, candidate_q.correct_answer)
+                    verify_answer(active_llm_manager, source_content, candidate_q.correct_answer, generated_by=provider_name)
             if question_type == TRUE_FALSE:
                 _pad_binary_options(source_content)  # translation pipeline is A-D; padding is stripped again below
             # The source passed validation: retry only translation (bounded) so a
@@ -1251,6 +1334,9 @@ def generate_question_with_fallback(
             last_error = err
             logging.warning(f"Benzer soru reddedildi ({attempt}/{max_retries}): {err}")
             prompt += (
+                f"\n\nNOTE: This question already exists, do not write a similar one: '{err.text}'. "
+                "Pick a completely different topic/entity and question."
+                if compact else
                 f"\n\nDİKKAT: Şu soru zaten var, benzerini üretme: '{err.text}'. "
                 "Tamamen farklı bir konu/varlık ve farklı bir soru üret."
             )
@@ -1260,6 +1346,8 @@ def generate_question_with_fallback(
             if dedup_gate is not None:
                 dedup_gate.release()
             logging.warning(f"Soru üretim/doğrulama denemesi ({attempt}/{max_retries}) başarısız: {err}")
+            if compact:
+                prompt += feedback_line(err)  # tell the model why (e.g. "write English"); ~40 tokens instead of a blind repeat
             continue
 
     if not q and isinstance(last_error, DuplicateQuestionError):

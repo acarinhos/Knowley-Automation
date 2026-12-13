@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 TAXONOMY_VERSION = 2  # 2 = official 1-7 difficulty_score scale + order_in_module (1 = old 1-10 scale)
+REMEDIATION_VERSION = 3  # 3 = doc carries remediation fields (gap_subskills, option_diagnostics, ...); TAXONOMY_VERSION stays the default for derived docs
 DEFAULT_EST_TIME_S = 60  # owner decision: every question is 60 s for now
 EST_TIME_RANGE = (1, 600)
 
@@ -32,11 +33,14 @@ MAX_TAGS = 6
 
 RW_ONLY = ("passage_topic", "passage_genre", "stem_form", "distractor_types")
 MATH_ONLY = ("math_topic", "context", "solve_steps")
+REMEDIATION_FIELDS = ("gap_subskills", "option_diagnostics", "common_wrong_answers", "remediation", "explanation_v2")
+STRUCTURED_FIELDS = ("option_diagnostics", "common_wrong_answers", "remediation", "explanation_v2")  # dict/list-of-dict values: not counted in distributions
 # fields the LLM classifier assigns / fields computed by code
 CLASSIFIED = RW_ONLY + MATH_ONLY + ("tags", "difficulty_score")
 DERIVED = ("visual_kind", "reading_level", "est_time_s", "taxonomy_version", "calculator")
 NEW_FIELDS = ("passage_topic", "passage_genre", "reading_level", "stem_form", "distractor_types", "math_topic", "context", "visual_kind",
-              "solve_steps", "calculator", "est_time_s", "difficulty_score", "tags", "taxonomy_version")
+              "solve_steps", "calculator", "est_time_s", "difficulty_score", "tags", "taxonomy_version",
+              *REMEDIATION_FIELDS)
 
 # NB: TAXONOMY has 19 math skills (not 14); all are covered (a test enforces it).
 MATH_TOPICS: dict[str, tuple[str, ...]] = {
@@ -186,7 +190,12 @@ FIELD_DOCS: dict[str, dict] = {
     "difficulty_score": F("int | null", "1-7; easy 1-3, medium 4-5, hard 6-7", "classifier", "both", "Fine difficulty on the OFFICIAL College Board practice score-report scale (1-7; Easy 1-3, Medium 4-5, Hard 6-7), consistent with `difficulty`. Inside a band it is a RELATIVE RANK: planner targets and the v2 migration spread scores evenly across the band values.", "Resmi 1-7 zorluk ölçeği (kolay 1-3, orta 4-5, zor 6-7); difficulty bandıyla uyumlu."),
     "order_in_module": F("int | null", "1-60", "derived", "both", "1-based position of the question inside its (section, module) in a session, easiest to hardest (official convention: questions are arranged from easiest to hardest within each module). Derived when a session is finalised.", "Sorunun modülündeki sırası (kolaydan zora); oturum bitince türetilir."),
     "tags": F("list[string] | null", f"up to {MAX_TAGS} snake_case slugs", "classifier", "both", "Short free-form English keywords.", "Kısa İngilizce anahtar kelimeler."),
-    "taxonomy_version": F("int", "1 | 2 (2 = 1-7 difficulty_score + order_in_module)", "derived", "both", "Version of this metadata scheme the fields follow.", "Bu alan şemasının sürümü."),
+    "taxonomy_version": F("int", "1 | 2 | 3 (2 = 1-7 difficulty_score + order_in_module; 3 = also carries remediation fields)", "derived", "both", "Version of this metadata scheme the fields follow.", "Bu alan şemasının sürümü."),
+    "gap_subskills": F("list[string] | null", "1-4 ids: math = MATH_SUBSKILLS[skill][math_topic]; rw = RW_TECHNIQUES[skill] + RW_SUBSKILLS[skill]", "remediator", "both", "The specific abilities needed to solve the question (the sub-abilities a student who misses it may lack). New questions: written by the remediation pass (a separate LLM call after the question is accepted); old docs: `--backfill-remediation`.", "Soruyu çözmek için gereken somut alt beceriler; yanlış yapan öğrencinin eksik olduğu noktayı gösterir."),
+    "option_diagnostics": F("map | null", "mcq only; keys A-D, each {is_correct, mistake_type, why_tempting <=220, gap_subskill, fix <=220}; exactly one is_correct = correct_answer", "remediator", "both", "Per-option diagnosis: why a wrong option is tempting, which mistake it represents (MISTAKE_TYPES), the lacking sub-skill and what to do instead. Null mistake_type/gap_subskill for the correct option. New questions: remediation pass; old docs: `--backfill-remediation`.", "Her şık için: neden cazip, hangi hata türü, eksik alt beceri ve nasıl düzeltilir; uygulamada kullanıcının seçtiği yanlış şık için gösterilir."),
+    "common_wrong_answers": F("list[map] | null", "grid_in only; up to 3 of {value, mistake_type, why <=220, gap_subskill}", "remediator", "math", "Typical wrong numeric answers of a grid_in question with the mistake behind each (grid_in has no options to diagnose). New questions: remediation pass; old docs: `--backfill-remediation`.", "Sayı yazılan sorularda sık görülen yanlış cevaplar ve arkasındaki hata; şık olmadığı için option_diagnostics yerine kullanılır."),
+    "remediation": F("map | null", "{headline <=120, study_topics 1-3, techniques <=4 (ids or short phrases), practice_tip <=250, reading_suggestions {areas, example_authors_works} (rw only)}", "remediator", "both", "What to study to close the gap: topics, techniques to practise, a practice tip and (rw only) kinds of reading to do. Reading suggestions are STUDY SUGGESTIONS from READING_SUGGESTIONS, not exam content. New questions: remediation pass; old docs: `--backfill-remediation`.", "Açığı kapatmak için ne çalışılmalı: konular, teknikler, pratik önerisi ve (sadece okuma-yazma) okuma önerileri."),
+    "explanation_v2": F("map | null", "{key_idea <=200, steps 2-6 each <=200, common_trap <=200}", "remediator", "both", "Refreshed, structured explanation shown after a wrong answer (the original `explanation` is kept). New questions: remediation pass; old docs: `--backfill-remediation`.", "Yeniden yazılmış, yapılandırılmış açıklama: ana fikir, adımlar ve sık düşülen tuzak."),
     "meta.blueprint_id": F("string | null", "free text", "pipeline", "both", "Blueprint the question was generated from.", "Sorunun üretildiği şablonun kimliği."),
     "meta.provider": F("string | null", "gemini | groq | cohere | nvidia | claude | ...", "pipeline", "both", "LLM provider that wrote the question.", "Soruyu yazan LLM sağlayıcı."),
     "meta.model": F("string | null", "free text", "pipeline", "both", "Model name used.", "Kullanılan model adı."),
@@ -197,7 +206,7 @@ FIELD_DOCS: dict[str, dict] = {
 # categorisation / bookkeeping (not a College Board field). Anything not listed here is official.
 _SOURCE = {**dict.fromkeys(("id", "tur", "session_id", "visual", "visual.spec", "visual.svg", "taxonomy_version", "meta.blueprint_id", "meta.provider", "meta.model",
                             "meta.created_at", "meta.originality_score", "passage_genre", "stem_form", "distractor_types", "math_topic", "context", "solve_steps",
-                            "tags", "reading_level", "est_time_s", "visual_kind", "calculator"), "ours"), "difficulty_score": "official-scale"}
+                            "tags", "reading_level", "est_time_s", "visual_kind", "calculator", *REMEDIATION_FIELDS), "ours"), "difficulty_score": "official-scale"}
 for _k, _v in FIELD_DOCS.items():
     _v["official"] = _SOURCE.get(_k, "official")
 _HEAD = ("key", "type", "allowed_values", "filled_by", "official", "section", "purpose", "ne_ise_yarar")
@@ -211,7 +220,7 @@ def fields_doc_files(out_dir) -> list[Path]:
     esc = lambda s: str(s).replace("|", "\\|")  # noqa: E731
     md = ["# SAT data fields", "", "Generated by `python -m sat_engine --fields-doc` from `FIELD_DOCS` in `sat_engine/taxonomy.py`. Do not edit by hand.", "",
           "official: official (stored as College Board defines it) | official-scale (follows the official score-report scale) | ours (our own categorisation / bookkeeping; all questions are ORIGINAL, never copied).", "",
-          "filled_by: generator (LLM question writer) | derived (computed in code from other fields) | classifier (LLM metadata pass: backfill for old docs, and any soft field a new question left empty) | pipeline (set by code from the plan slot / session).", "",
+          "filled_by: generator (LLM question writer) | derived (computed in code from other fields) | remediator (separate LLM pass after acceptance + `--backfill-remediation`: the five remediation fields) | classifier (LLM metadata pass: backfill for old docs, and any soft field a new question left empty) | pipeline (set by code from the plan slot / session).", "",
           "| " + " | ".join(_HEAD) + " |", "|" + "---|" * len(_HEAD)] + ["| " + " | ".join(esc(c) for c in r) + " |" for r in rows]
     p_md, p_csv = out / "SAT_DATA_FIELDS.md", out / "SAT_DATA_FIELDS.csv"
     p_md.write_text("\n".join(md) + "\n", encoding="utf-8")

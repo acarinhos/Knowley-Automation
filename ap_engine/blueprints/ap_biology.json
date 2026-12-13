@@ -1,14 +1,14 @@
 {
  "slug": "ap_biology",
  "name": "AP Biology",
- "ced": "AP Biology CED",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2025 | AP Biology CED, effective Fall 2025; MCQ 60 questions/90 min; four-function, scientific or graphing calculator allowed",
+ "weights_note": "verified against CED Fall 2025, source: https://apcentral.collegeboard.org/courses/ap-biology/course; ranges 8-11/10-13/12-16/10-15/8-11/12-16/13-20/10-15 -> midpoints sum 100, rounded to integers (unit 2 now titled Cells; id kept); 6 science practices (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_chemistry_of_life",
    "number": 1,
    "title": "Chemistry of Life",
-   "weight": 9,
+   "weight": 10,
    "skills": [
     "concept_explanation",
     "visual_representations",
@@ -20,8 +20,8 @@
   {
    "id": "unit_2_cell_structure_and_function",
    "number": 2,
-   "title": "Cell Structure and Function",
-   "weight": 11,
+   "title": "Cells",
+   "weight": 12,
    "skills": [
     "concept_explanation",
     "visual_representations",
@@ -35,7 +35,7 @@
    "id": "unit_3_cellular_energetics",
    "number": 3,
    "title": "Cellular Energetics",
-   "weight": 13,
+   "weight": 14,
    "skills": [
     "concept_explanation",
     "visual_representations",
@@ -105,7 +105,7 @@
    "id": "unit_8_ecology",
    "number": 8,
    "title": "Ecology",
-   "weight": 15,
+   "weight": 12,
    "skills": [
     "concept_explanation",
     "visual_representations",

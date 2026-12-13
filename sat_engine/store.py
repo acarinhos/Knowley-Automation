@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from .config import ENV_DIR, FIRESTORE_COLLECTION, get_env, is_truthy
+from . import consistency
 from . import taxonomy as tx
 from .schema import TUR, SATQuestion
 from .taxonomy import NEW_FIELDS
@@ -30,6 +31,8 @@ def doc_id(q: SATQuestion) -> str:
 
 def build_doc(q: SATQuestion, session_id: str) -> dict:
     """The exact Firestore document written for a question (shared with --save-plan)."""
+    if consistency.problems(q):  # never write inconsistent feedback: drop the remediation on a copy (taxonomy_version 2)
+        q = consistency.drop_remediation(q.model_copy(deep=True))
     return {**q.model_dump(), "session_id": session_id}
 
 
@@ -62,6 +65,8 @@ def save_questions(questions: Iterable[SATQuestion], dry_run: bool = True, sessi
     questions = list(questions)
     session_id = session_id or uuid.uuid4().hex
     counts = {"total": len(questions), "written": 0, "skipped": 0, "dry_run": True, "session_id": session_id}
+    if (n := sum(1 for q in questions if consistency.problems(q))):
+        counts["remediation_dropped"] = n  # build_doc drops it
     if dry_run or not is_truthy(get_env(WRITES_ENV)):
         counts["skipped"] = len(questions)
         return counts
@@ -154,7 +159,7 @@ def backfill_taxonomy(dry_run: bool = True, db=None, limit: Optional[int] = None
         stats["difficulty_score:respread"] += 1
     out = Path(plan_out) if plan_out else TAXONOMY_PLAN
     dist = {k: dict(Counter(str(x) for r in final.values() for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)]) if x is not None))
-            for k in NEW_FIELDS if k not in ("reading_level", "tags")}
+            for k in NEW_FIELDS if k not in ("reading_level", "tags", *tx.STRUCTURED_FIELDS)}
     c = {"total": len(docs), "classified_now": len(cls), "unclassified": stats["unclassified"], "to_update": len(plan), "unchanged": len(docs) - len(plan),
          "updated": 0, "failed": 0, "failed_ids": [], "dry_run": True, "fallbacks": dict(stats), "distribution": dist, "plan_file": str(out),
          "difficulty_by_band": {b: dict(sorted(Counter(r["difficulty_score"] for r in final.values() if r.get("difficulty") == b and r.get("difficulty_score") is not None).items()))
@@ -176,7 +181,7 @@ def _write_plan(out: Path, obj: dict) -> None:
     tmp.replace(out)  # atomic: a crash never leaves a half-written plan
 
 
-def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
+def _commit_updates(db, refs: dict, plan: dict, c: dict, progress, label: str = "taxonomy backfill") -> None:
     items = list(plan.items())
     for i in range(0, len(items), 400):
         chunk = items[i:i + 400]
@@ -187,7 +192,7 @@ def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
             batch.commit()
             c["updated"] += len(chunk)
         except Exception as e:  # noqa: BLE001  (a batch is atomic: nothing of it was written -> retry doc by doc so one bad doc costs one doc)
-            progress(f"taxonomy backfill: batch failed ({type(e).__name__}); retrying its {len(chunk)} docs one by one")
+            progress(f"{label}: batch failed ({type(e).__name__}); retrying its {len(chunk)} docs one by one")
             for k, u in chunk:
                 try:
                     refs[k].update(u)
@@ -195,7 +200,7 @@ def _commit_updates(db, refs: dict, plan: dict, c: dict, progress) -> None:
                 except Exception:  # noqa: BLE001  (e.g. NotFound: deleted meanwhile)
                     c["failed"] += 1
                     c["failed_ids"].append(k)
-        progress(f"taxonomy backfill: {c['updated']}/{len(items)} written, {c['failed']} failed")
+        progress(f"{label}: {c['updated']}/{len(items)} written, {c['failed']} failed")
 
 
 def _valid(k: str, x, v: dict) -> bool:

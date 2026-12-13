@@ -90,6 +90,7 @@ def test_field_docs_filled_by_expected_mapping():
         "derived": "tur reading_level visual_kind calculator est_time_s taxonomy_version",
         "classifier": "passage_topic passage_genre stem_form distractor_types math_topic context solve_steps difficulty_score tags"}
     groups["derived"] += " order_in_module"
+    groups["remediator"] = "gap_subskills option_diagnostics common_wrong_answers remediation explanation_v2"
     want = {k: who for who, ks in groups.items() for k in ks.split()}
     assert {k: v["who"] for k, v in tx.FIELD_DOCS.items()} == want
     d = tx.FIELD_DOCS

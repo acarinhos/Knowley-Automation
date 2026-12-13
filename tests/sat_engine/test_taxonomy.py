@@ -84,7 +84,7 @@ def test_field_docs_cover_every_stored_key():
     assert not keys - set(tx.FIELD_DOCS), keys - set(tx.FIELD_DOCS)
     assert set(SATQuestion.model_fields) - {"meta"} <= set(tx.FIELD_DOCS)
     assert mt(visual_kind="pie").visual_kind == "none"  # derived: always recomputed
-    assert all(v["who"] in ("generator", "derived", "classifier", "pipeline") and v["tr"] for v in tx.FIELD_DOCS.values())
+    assert all(v["who"] in ("generator", "derived", "classifier", "pipeline", "remediator") and v["tr"] for v in tx.FIELD_DOCS.values())
 
 
 def test_fields_doc_files(tmp_path):

@@ -1,20 +1,21 @@
 {
  "slug": "ap_english_literature",
  "name": "AP English Literature and Composition",
- "ced": "AP English Literature and Composition CED (MCQ sets on original prose and poetry passages)",
- "weights_note": "approximate, verify against CED; the CED does not publish exam weights per unit, these are an even split",
+ "ced": "Fall 2024 | AP English Literature and Composition CED V.1 (2024): 9 recurring units; MCQ 55 questions/60 min; no calculator",
+ "weights_note": "verified against CED Fall 2024, source: https://apcentral.collegeboard.org/courses/ap-english-literature-and-composition/course; CED weights by genre only (short fiction 42-49, poetry 36-45, longer fiction/drama 15-18 -> midpoints normalized to 44/40/16) and spread within genre by engine choice; UNVERIFIED: per-unit split within a genre (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_short_fiction_i",
    "number": 1,
    "title": "Short Fiction I",
-   "weight": 12,
+   "weight": 15,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -22,13 +23,14 @@
    "id": "unit_2_poetry_i",
    "number": 2,
    "title": "Poetry I",
-   "weight": 11,
+   "weight": 13,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -36,13 +38,14 @@
    "id": "unit_3_longer_fiction_or_drama_i",
    "number": 3,
    "title": "Longer Fiction or Drama I",
-   "weight": 11,
+   "weight": 5,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -50,13 +53,14 @@
    "id": "unit_4_short_fiction_ii",
    "number": 4,
    "title": "Short Fiction II",
-   "weight": 11,
+   "weight": 15,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -64,13 +68,14 @@
    "id": "unit_5_poetry_ii",
    "number": 5,
    "title": "Poetry II",
-   "weight": 11,
+   "weight": 13,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -78,13 +83,14 @@
    "id": "unit_6_longer_fiction_or_drama_ii",
    "number": 6,
    "title": "Longer Fiction or Drama II",
-   "weight": 11,
+   "weight": 5,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -92,13 +98,14 @@
    "id": "unit_7_short_fiction_iii",
    "number": 7,
    "title": "Short Fiction III",
-   "weight": 11,
+   "weight": 14,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -106,13 +113,14 @@
    "id": "unit_8_poetry_iii",
    "number": 8,
    "title": "Poetry III",
-   "weight": 11,
+   "weight": 14,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   },
@@ -120,13 +128,14 @@
    "id": "unit_9_longer_fiction_or_drama_iii",
    "number": 9,
    "title": "Longer Fiction or Drama III",
-   "weight": 11,
+   "weight": 6,
    "skills": [
     "character",
     "setting",
-    "structure",
-    "narration",
-    "figurative_language",
+    "plot_and_structure",
+    "narrator_or_speaker",
+    "word_choice_imagery_symbols",
+    "comparison",
     "literary_argumentation"
    ]
   }
@@ -134,27 +143,31 @@
  "skills": [
   {
    "id": "character",
-   "name": "Character"
+   "name": "Explain the function of character"
   },
   {
    "id": "setting",
-   "name": "Setting"
+   "name": "Explain the function of setting"
   },
   {
-   "id": "structure",
-   "name": "Structure"
+   "id": "plot_and_structure",
+   "name": "Explain the function of plot and structure"
   },
   {
-   "id": "narration",
-   "name": "Narration"
+   "id": "narrator_or_speaker",
+   "name": "Explain the function of the narrator or speaker"
   },
   {
-   "id": "figurative_language",
-   "name": "Figurative Language"
+   "id": "word_choice_imagery_symbols",
+   "name": "Explain the function of word choice, imagery, and symbols"
+  },
+  {
+   "id": "comparison",
+   "name": "Explain the function of comparison"
   },
   {
    "id": "literary_argumentation",
-   "name": "Literary Argumentation"
+   "name": "Develop textually substantiated arguments about interpretations of a part or all of a text"
   }
  ],
  "stimulus_mix": {

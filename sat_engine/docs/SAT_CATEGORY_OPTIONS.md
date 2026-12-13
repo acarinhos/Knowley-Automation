@@ -289,6 +289,420 @@ source: official = a College Board category | official-scale = follows the offic
 | geometry | math (figure) | ours | Geometric figure (triangle, polygon, solid...) | Geometrik şekil (üçgen, çokgen, katı...) |
 | circle_sector | math (figure) | ours | Circle with a sector/arc | Daire dilimi/yay içeren çember |
 
+## math_subskill
+
+| option | applies_to | source | meaning_en | anlam_tr |
+|---|---|---|---|---|
+| isolate_variable_with_inverse_operations | math / Linear equations in one variable / solving_equations | ours | undo operations in the right order to get the variable alone |  |
+| distribute_and_combine_like_terms | math / Linear equations in one variable / solving_equations | ours | expand brackets and collect like terms before solving |  |
+| variables_on_both_sides | math / Linear equations in one variable / solving_equations | ours | move variable terms to one side without sign mistakes |  |
+| clear_fractions_and_decimals | math / Linear equations in one variable / solving_equations | ours | multiply through by a common denominator or power of ten |  |
+| recognize_no_solution_form | math / Linear equations in one variable / no_or_infinite_solutions | ours | after simplifying, variable terms match but constants differ |  |
+| recognize_infinite_solutions_form | math / Linear equations in one variable / no_or_infinite_solutions | ours | both sides simplify to the identical expression |  |
+| find_parameter_for_solution_count | math / Linear equations in one variable / no_or_infinite_solutions | ours | choose the constant that makes the equation have no or infinitely many solutions |  |
+| translate_words_to_one_variable_equation | math / Linear equations in one variable / word_problems | ours | turn a verbal statement into a single-variable equation |  |
+| define_variable_for_unknown | math / Linear equations in one variable / word_problems | ours | state clearly what the variable stands for |  |
+| interpret_solution_in_context | math / Linear equations in one variable / word_problems | ours | say what the solved value means in the situation |  |
+| check_solution_reasonableness | math / Linear equations in one variable / word_problems | ours | test the answer against the story (units, sign, size) |  |
+| isolate_variable_in_formula | math / Linear equations in one variable / literal_equations | ours | solve a formula for one named letter |  |
+| treat_other_letters_as_constants | math / Linear equations in one variable / literal_equations | ours | keep the other letters as if they were numbers while rearranging |  |
+| rearrange_formula_with_fractions | math / Linear equations in one variable / literal_equations | ours | clear denominators or invert correctly when the target letter sits in a fraction |  |
+| compute_slope_from_two_points | math / Linear functions / slope | ours | rise over run using (y2-y1)/(x2-x1) with consistent order |  |
+| read_slope_from_graph | math / Linear functions / slope | ours | count rise and run between two clear lattice points |  |
+| interpret_slope_as_rate_of_change | math / Linear functions / slope | ours | say what the slope means per one unit of x in context |  |
+| slope_sign_and_steepness | math / Linear functions / slope | ours | link positive/negative/zero slope and steepness to the line's look |  |
+| find_y_intercept_from_equation | math / Linear functions / intercepts | ours | set x = 0 or read b in y = mx + b |  |
+| find_x_intercept_by_setting_y_zero | math / Linear functions / intercepts | ours | solve for x when y = 0 |  |
+| read_intercepts_from_graph | math / Linear functions / intercepts | ours | read where the line crosses each axis |  |
+| interpret_y_intercept_as_starting_value | math / Linear functions / intercepts | ours | explain the y-intercept as the value at x = 0 in context |  |
+| build_linear_model_from_context | math / Linear functions / linear_models | ours | write f(x) = mx + b from a starting value and constant rate |  |
+| interpret_model_parameters | math / Linear functions / linear_models | ours | explain what m and b mean in the situation |  |
+| predict_with_linear_model | math / Linear functions / linear_models | ours | substitute an input to get an output |  |
+| solve_model_for_input | math / Linear functions / linear_models | ours | find the input that gives a stated output |  |
+| substitute_input_into_function | math / Linear functions / function_evaluation | ours | replace x with the given value and compute |  |
+| solve_f_of_x_equals_value | math / Linear functions / function_evaluation | ours | set f(x) equal to a number and solve for x |  |
+| read_function_value_from_table_or_graph | math / Linear functions / function_evaluation | ours | pull f(a) from a table or graph |  |
+| evaluate_expression_inputs | math / Linear functions / function_evaluation | ours | evaluate f(a + b), f(2x) or f(x) + c correctly |  |
+| write_line_from_slope_and_point | math / Linear equations in two variables / line_equations | ours | use point-slope or solve for b |  |
+| write_line_from_two_points | math / Linear equations in two variables / line_equations | ours | find slope first, then the intercept |  |
+| convert_standard_and_slope_intercept_forms | math / Linear equations in two variables / line_equations | ours | rearrange Ax + By = C and y = mx + b |  |
+| write_line_equation_from_graph | math / Linear equations in two variables / line_equations | ours | read slope and intercept from a plotted line |  |
+| interpret_point_on_line_in_context | math / Linear equations in two variables / interpreting_lines | ours | explain what an (x, y) pair on the line means |  |
+| interpret_coefficients_in_standard_form | math / Linear equations in two variables / interpreting_lines | ours | explain what A and B represent as per-unit amounts |  |
+| interpret_intercepts_of_line_in_context | math / Linear equations in two variables / interpreting_lines | ours | explain each axis crossing in the story |  |
+| find_missing_coordinate_on_line | math / Linear equations in two variables / interpreting_lines | ours | use the equation to find a missing x or y |  |
+| parallel_lines_have_equal_slopes | math / Linear equations in two variables / parallel_perpendicular | ours | recognize that parallel lines share a slope |  |
+| perpendicular_slopes_are_negative_reciprocals | math / Linear equations in two variables / parallel_perpendicular | ours | find the slope of a perpendicular line |  |
+| write_parallel_or_perpendicular_line_through_point | math / Linear equations in two variables / parallel_perpendicular | ours | build the new equation from slope and point |  |
+| model_two_quantity_constraint | math / Linear equations in two variables / word_problems | ours | write ax + by = c from a situation with two item types |  |
+| identify_fixed_and_per_unit_amounts | math / Linear equations in two variables / word_problems | ours | separate a fixed fee from a per-unit rate |  |
+| interpret_variable_meanings | math / Linear equations in two variables / word_problems | ours | say what x and y each count |  |
+| find_solution_pair_meeting_condition | math / Linear equations in two variables / word_problems | ours | choose the (x, y) pair that satisfies the stated condition |  |
+| solve_system_by_substitution | math / Systems of two linear equations in two variables / solving_systems | ours | replace one variable using the other equation |  |
+| solve_system_by_elimination | math / Systems of two linear equations in two variables / solving_systems | ours | add or subtract equations to cancel a variable |  |
+| read_system_solution_from_graph | math / Systems of two linear equations in two variables / solving_systems | ours | use the intersection point as the solution |  |
+| solve_for_expression_of_variables | math / Systems of two linear equations in two variables / solving_systems | ours | find a combination such as x + y directly without solving for each |  |
+| compare_slopes_and_intercepts_of_system | math / Systems of two linear equations in two variables / number_of_solutions | ours | decide the solution count from slopes and intercepts |  |
+| recognize_parallel_lines_no_solution | math / Systems of two linear equations in two variables / number_of_solutions | ours | same slope, different intercept means no solution |  |
+| recognize_identical_lines_infinite_solutions | math / Systems of two linear equations in two variables / number_of_solutions | ours | proportional equations mean infinitely many solutions |  |
+| translate_context_to_two_equations | math / Systems of two linear equations in two variables / system_word_problems | ours | write one equation for each given relationship |  |
+| set_up_total_and_value_equations | math / Systems of two linear equations in two variables / system_word_problems | ours | pair a count equation with a price or value equation |  |
+| interpret_solution_pair_in_context | math / Systems of two linear equations in two variables / system_word_problems | ours | say what each value of the solution means |  |
+| find_constant_for_no_solution | math / Systems of two linear equations in two variables / system_parameters | ours | choose the constant making the lines parallel and distinct |  |
+| find_constant_for_infinite_solutions | math / Systems of two linear equations in two variables / system_parameters | ours | choose the constant making the equations equivalent |  |
+| find_coefficient_for_given_solution | math / Systems of two linear equations in two variables / system_parameters | ours | substitute a known solution to solve for an unknown coefficient |  |
+| solve_linear_inequality | math / Linear inequalities in one or two variables / one_variable | ours | isolate the variable using inequality-safe steps |  |
+| reverse_sign_when_multiplying_by_negative | math / Linear inequalities in one or two variables / one_variable | ours | flip the inequality when multiplying or dividing by a negative |  |
+| solve_compound_inequality | math / Linear inequalities in one or two variables / one_variable | ours | handle both bounds of a three-part inequality |  |
+| interpret_solution_set_on_number_line | math / Linear inequalities in one or two variables / one_variable | ours | translate between the inequality and its graph |  |
+| graph_boundary_line_solid_or_dashed | math / Linear inequalities in one or two variables / two_variable_regions | ours | use solid for inclusive and dashed for strict inequalities |  |
+| choose_shaded_side_with_test_point | math / Linear inequalities in one or two variables / two_variable_regions | ours | decide the shaded half-plane by testing a point |  |
+| check_point_in_solution_region | math / Linear inequalities in one or two variables / two_variable_regions | ours | substitute a point to see whether it satisfies the inequality |  |
+| interpret_feasible_region_in_context | math / Linear inequalities in one or two variables / two_variable_regions | ours | read what points inside the region represent |  |
+| translate_at_least_at_most_phrases | math / Linear inequalities in one or two variables / inequality_word_problems | ours | map verbal limits to the right inequality sign |  |
+| set_up_budget_or_capacity_constraint | math / Linear inequalities in one or two variables / inequality_word_problems | ours | write the constraint from totals and unit costs |  |
+| interpret_greatest_or_least_whole_solution | math / Linear inequalities in one or two variables / inequality_word_problems | ours | choose the extreme integer that satisfies the constraint |  |
+| factor_out_greatest_common_factor | math / Equivalent expressions / factoring | ours | pull out the largest shared factor first |  |
+| factor_quadratic_trinomial | math / Equivalent expressions / factoring | ours | find two numbers that multiply and add to the needed values |  |
+| factor_difference_of_squares | math / Equivalent expressions / factoring | ours | recognize a^2 - b^2 and factor it |  |
+| factor_by_grouping | math / Equivalent expressions / factoring | ours | group terms to reveal a common binomial factor |  |
+| distribute_over_polynomials | math / Equivalent expressions / expanding_simplifying | ours | multiply every term inside the brackets |  |
+| foil_binomials | math / Equivalent expressions / expanding_simplifying | ours | multiply two binomials without dropping the middle terms |  |
+| combine_like_terms_carefully | math / Equivalent expressions / expanding_simplifying | ours | add only terms with identical variable parts |  |
+| handle_negative_signs_when_expanding | math / Equivalent expressions / expanding_simplifying | ours | distribute a minus sign to every term |  |
+| apply_product_quotient_power_rules | math / Equivalent expressions / exponents_radicals | ours | combine exponents correctly for the matching operation |  |
+| negative_and_zero_exponents | math / Equivalent expressions / exponents_radicals | ours | rewrite x^-n as 1/x^n and x^0 as 1 |  |
+| simplify_radicals | math / Equivalent expressions / exponents_radicals | ours | pull perfect-square factors out of a root |  |
+| rational_exponents_as_radicals | math / Equivalent expressions / exponents_radicals | ours | convert x^(m/n) to a root and a power |  |
+| cancel_common_factors_only | math / Equivalent expressions / rational_expressions | ours | factor first, then cancel whole factors rather than terms |  |
+| add_rational_expressions_with_common_denominator | math / Equivalent expressions / rational_expressions | ours | add expressions that already share a denominator by combining the numerators over it |  |
+| rewrite_rational_expression_as_quotient_plus_remainder | math / Equivalent expressions / rational_expressions | ours | divide to expose the equivalent form |  |
+| identify_excluded_values | math / Equivalent expressions / rational_expressions | ours | find the inputs that make a denominator zero |  |
+| solve_quadratic_by_factoring | math / Nonlinear equations in one variable and systems of equations in two variables / quadratics | ours | set to zero, factor, and use the zero-product property |  |
+| apply_quadratic_formula | math / Nonlinear equations in one variable and systems of equations in two variables / quadratics | ours | substitute a, b, c carefully with correct signs |  |
+| complete_the_square | math / Nonlinear equations in one variable and systems of equations in two variables / quadratics | ours | rewrite a quadratic to vertex or circle-ready form |  |
+| use_discriminant_for_solution_count | math / Nonlinear equations in one variable and systems of equations in two variables / quadratics | ours | relate b^2 - 4ac to the number of real solutions |  |
+| isolate_radical_then_square | math / Nonlinear equations in one variable and systems of equations in two variables / radical_rational_equations | ours | get the root alone before squaring both sides |  |
+| check_for_extraneous_solutions | math / Nonlinear equations in one variable and systems of equations in two variables / radical_rational_equations | ours | substitute answers back to reject false ones |  |
+| solve_rational_equation_by_clearing_denominators | math / Nonlinear equations in one variable and systems of equations in two variables / radical_rational_equations | ours | multiply by the common denominator |  |
+| find_excluded_values_in_rational_equation | math / Nonlinear equations in one variable and systems of equations in two variables / radical_rational_equations | ours | rule out solutions that zero a denominator |  |
+| substitute_line_into_parabola | math / Nonlinear equations in one variable and systems of equations in two variables / line_parabola_systems | ours | set the two expressions equal to find intersections |  |
+| count_intersections_of_line_and_parabola | math / Nonlinear equations in one variable and systems of equations in two variables / line_parabola_systems | ours | use the discriminant of the combined quadratic |  |
+| interpret_intersection_points | math / Nonlinear equations in one variable and systems of equations in two variables / line_parabola_systems | ours | report coordinates or just x or y as asked |  |
+| rewrite_with_common_base | math / Nonlinear equations in one variable and systems of equations in two variables / exponential_equations | ours | express both sides with the same base |  |
+| equate_exponents | math / Nonlinear equations in one variable and systems of equations in two variables / exponential_equations | ours | set exponents equal once the bases match |  |
+| apply_exponent_rules_while_solving | math / Nonlinear equations in one variable and systems of equations in two variables / exponential_equations | ours | combine powers before comparing exponents |  |
+| solve_for_unknown_exponent_in_context | math / Nonlinear equations in one variable and systems of equations in two variables / exponential_equations | ours | find a time or exponent from a growth equation |  |
+| read_vertex_from_vertex_form | math / Nonlinear functions / quadratic_functions | ours | take (h, k) from a(x - h)^2 + k with the right sign of h |  |
+| find_zeros_from_factored_form | math / Nonlinear functions / quadratic_functions | ours | set each factor to zero |  |
+| convert_between_quadratic_forms | math / Nonlinear functions / quadratic_functions | ours | move among standard, factored and vertex forms |  |
+| interpret_maximum_or_minimum_in_context | math / Nonlinear functions / quadratic_functions | ours | explain the vertex as the greatest or least value |  |
+| identify_growth_or_decay_factor | math / Nonlinear functions / exponential_functions | ours | tell growth from decay using the base or rate |  |
+| interpret_initial_value_and_rate | math / Nonlinear functions / exponential_functions | ours | explain a and b in a*b^x in context |  |
+| build_exponential_model_from_context | math / Nonlinear functions / exponential_functions | ours | write f(t) = a(1 + r)^t from a description |  |
+| evaluate_exponential_at_time | math / Nonlinear functions / exponential_functions | ours | substitute a time value and compute accurately |  |
+| relate_zeros_to_factors | math / Nonlinear functions / polynomial_functions | ours | connect x = r to the factor (x - r) |  |
+| apply_factor_and_remainder_theorem | math / Nonlinear functions / polynomial_functions | ours | use f(r) to test a factor or find a remainder |  |
+| read_zeros_from_graph | math / Nonlinear functions / polynomial_functions | ours | find x-intercepts and their multiplicity |  |
+| determine_end_behavior_and_degree | math / Nonlinear functions / polynomial_functions | ours | link leading term to the ends of the graph |  |
+| horizontal_and_vertical_shifts | math / Nonlinear functions / function_transformations | ours | tell f(x - h) + k shifts correctly (including the sign of h) |  |
+| reflections_across_axes | math / Nonlinear functions / function_transformations | ours | use -f(x) and f(-x) correctly |  |
+| stretches_and_compressions | math / Nonlinear functions / function_transformations | ours | apply a factor to the output or the input |  |
+| combine_transformations_into_equation | math / Nonlinear functions / function_transformations | ours | write the equation of a multi-step transformed graph |  |
+| set_up_conversion_factor_with_cancelling_units | math / Ratios, rates, proportional relationships, and units / unit_conversion | ours | arrange fractions so unwanted units cancel |  |
+| convert_squared_or_cubed_units | math / Ratios, rates, proportional relationships, and units / unit_conversion | ours | square or cube the conversion factor for area and volume |  |
+| chain_multiple_conversions | math / Ratios, rates, proportional relationships, and units / unit_conversion | ours | link several conversion factors in one setup |  |
+| convert_compound_rate_units | math / Ratios, rates, proportional relationships, and units / unit_conversion | ours | convert both numerator and denominator units of a rate |  |
+| compute_unit_rate | math / Ratios, rates, proportional relationships, and units / rates | ours | divide to get the amount per one unit |  |
+| use_distance_rate_time_relationship | math / Ratios, rates, proportional relationships, and units / rates | ours | apply d = rt in any direction |  |
+| compare_rates | math / Ratios, rates, proportional relationships, and units / rates | ours | put rates on the same unit before comparing |  |
+| use_rate_to_find_total | math / Ratios, rates, proportional relationships, and units / rates | ours | multiply a rate by time or quantity to get a total |  |
+| set_up_proportion_with_matching_units | math / Ratios, rates, proportional relationships, and units / proportions | ours | place corresponding quantities in matching positions |  |
+| cross_multiply_to_solve | math / Ratios, rates, proportional relationships, and units / proportions | ours | solve a/b = c/d for the unknown |  |
+| recognize_direct_proportion | math / Ratios, rates, proportional relationships, and units / proportions | ours | see that y/x stays constant |  |
+| scale_a_quantity_by_constant_factor | math / Ratios, rates, proportional relationships, and units / proportions | ours | multiply by the scale factor consistently |  |
+| split_total_by_ratio_parts | math / Ratios, rates, proportional relationships, and units / ratio_word_problems | ours | divide a total using the sum of the ratio parts |  |
+| distinguish_part_to_part_from_part_to_whole | math / Ratios, rates, proportional relationships, and units / ratio_word_problems | ours | read which two quantities the ratio compares |  |
+| scale_mixture_or_recipe | math / Ratios, rates, proportional relationships, and units / ratio_word_problems | ours | scale all ingredients by one factor |  |
+| find_missing_quantity_from_ratio | math / Ratios, rates, proportional relationships, and units / ratio_word_problems | ours | use the ratio and one known amount |  |
+| compute_percent_increase_or_decrease | math / Percentages / percent_change | ours | use (new - old)/old as a percent |  |
+| apply_percent_change_as_multiplier | math / Percentages / percent_change | ours | use 1 + r or 1 - r as a single factor |  |
+| chain_successive_percent_changes | math / Percentages / percent_change | ours | multiply factors rather than adding percents |  |
+| find_original_value_after_change | math / Percentages / percent_change | ours | divide the final value by the multiplier |  |
+| convert_between_percent_and_decimal | math / Percentages / percent_of | ours | move the decimal two places the right way |  |
+| find_percent_of_a_quantity | math / Percentages / percent_of | ours | multiply the whole by the decimal form |  |
+| find_whole_from_part_and_percent | math / Percentages / percent_of | ours | divide the part by the percent |  |
+| distinguish_percent_from_percentage_points | math / Percentages / percent_of | ours | tell a relative change from an absolute difference |  |
+| apply_simple_interest | math / Percentages / interest_growth | ours | use principal times rate times time |  |
+| apply_compound_interest_formula | math / Percentages / interest_growth | ours | use P(1 + r/n)^(nt) with the right n and t |  |
+| interpret_growth_rate_per_period | math / Percentages / interest_growth | ours | say what r means for each time period |  |
+| match_rate_period_to_compounding_period | math / Percentages / interest_growth | ours | align the rate and number of periods |  |
+| read_percent_from_table_cell | math / Percentages / percent_tables | ours | locate the right row and column |  |
+| compute_percent_of_row_or_column_total | math / Percentages / percent_tables | ours | choose the correct total as the denominator |  |
+| compare_percentages_across_groups | math / Percentages / percent_tables | ours | compare shares, not raw counts |  |
+| compute_mean | math / One-variable data: distributions and measures of center and spread / mean_median | ours | add values and divide by the count |  |
+| find_median_of_ordered_data | math / One-variable data: distributions and measures of center and spread / mean_median | ours | order the data first and handle an even count |  |
+| identify_mode_and_its_limits | math / One-variable data: distributions and measures of center and spread / mean_median | ours | find the most frequent value and know it may be absent, repeated or not central |  |
+| find_missing_value_for_target_mean | math / One-variable data: distributions and measures of center and spread / mean_median | ours | use the total implied by the target mean |  |
+| compute_range | math / One-variable data: distributions and measures of center and spread / spread | ours | subtract the minimum from the maximum |  |
+| compare_standard_deviation_by_spread | math / One-variable data: distributions and measures of center and spread / spread | ours | judge which data set is more spread out around its mean |  |
+| interpret_interquartile_range | math / One-variable data: distributions and measures of center and spread / spread | ours | use Q3 - Q1 as the spread of the middle half |  |
+| spread_unchanged_by_shifting | math / One-variable data: distributions and measures of center and spread / spread | ours | know that adding a constant to all values keeps the spread |  |
+| identify_skew_from_graph | math / One-variable data: distributions and measures of center and spread / distribution_shape | ours | tell left from right skew by the tail |  |
+| relate_mean_and_median_to_skew | math / One-variable data: distributions and measures of center and spread / distribution_shape | ours | expect the mean to be pulled toward the tail |  |
+| read_histogram_or_dot_plot | math / One-variable data: distributions and measures of center and spread / distribution_shape | ours | read counts from the bars or dots |  |
+| describe_symmetry_and_outliers | math / One-variable data: distributions and measures of center and spread / distribution_shape | ours | spot symmetric shapes and extreme values |  |
+| effect_of_adding_or_removing_value_on_mean | math / One-variable data: distributions and measures of center and spread / data_changes | ours | judge how a new value shifts the mean |  |
+| effect_of_outlier_on_mean_versus_median | math / One-variable data: distributions and measures of center and spread / data_changes | ours | know the mean moves more than the median |  |
+| effect_of_scaling_or_shifting_all_values | math / One-variable data: distributions and measures of center and spread / data_changes | ours | track how center and spread change under transformations |  |
+| effect_on_spread_of_a_change | math / One-variable data: distributions and measures of center and spread / data_changes | ours | decide whether a change widens or narrows the data |  |
+| interpret_slope_of_best_fit_line | math / Two-variable data: models and scatterplots / line_of_best_fit | ours | explain the predicted change in y per unit of x |  |
+| interpret_intercept_of_best_fit_line | math / Two-variable data: models and scatterplots / line_of_best_fit | ours | explain the predicted y at x = 0 and when it makes sense |  |
+| compare_point_to_line_residual | math / Two-variable data: models and scatterplots / line_of_best_fit | ours | find whether a point lies above or below the line |  |
+| choose_best_fit_line_from_scatterplot | math / Two-variable data: models and scatterplots / line_of_best_fit | ours | pick the line that balances the points |  |
+| describe_association_direction_and_strength | math / Two-variable data: models and scatterplots / scatterplot_interpretation | ours | tell positive, negative or weak association |  |
+| read_values_from_scatterplot | math / Two-variable data: models and scatterplots / scatterplot_interpretation | ours | read coordinates of plotted points accurately |  |
+| identify_outliers_and_clusters | math / Two-variable data: models and scatterplots / scatterplot_interpretation | ours | spot unusual points and groupings |  |
+| substitute_into_model_to_predict | math / Two-variable data: models and scatterplots / model_prediction | ours | plug in an input to estimate an output |  |
+| distinguish_interpolation_from_extrapolation | math / Two-variable data: models and scatterplots / model_prediction | ours | judge whether a prediction is inside the data range |  |
+| compare_prediction_with_observed_value | math / Two-variable data: models and scatterplots / model_prediction | ours | compute the gap between model and data |  |
+| recognize_linear_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see a constant difference in equal steps |  |
+| recognize_exponential_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see a constant ratio in equal steps |  |
+| recognize_quadratic_pattern | math / Two-variable data: models and scatterplots / model_choice | ours | see constant second differences (the differences themselves change by the same amount) |  |
+| match_model_type_to_table_or_graph | math / Two-variable data: models and scatterplots / model_choice | ours | pick linear, quadratic or exponential from data |  |
+| favorable_over_total_outcomes | math / Probability and conditional probability / simple_probability | ours | divide favorable outcomes by all outcomes |  |
+| use_complement_rule | math / Probability and conditional probability / simple_probability | ours | use 1 - P(event) when it is easier |  |
+| probability_from_counts_or_percentages | math / Probability and conditional probability / simple_probability | ours | convert a table or percents into a probability |  |
+| restrict_to_given_condition | math / Probability and conditional probability / conditional_table | ours | use only the row or column named by 'given that' |  |
+| compute_conditional_probability_from_table | math / Probability and conditional probability / conditional_table | ours | divide the joint count by the restricted total |  |
+| distinguish_conditional_from_joint_probability | math / Probability and conditional probability / conditional_table | ours | choose the right denominator |  |
+| multiply_independent_event_probabilities | math / Probability and conditional probability / compound_events | ours | multiply for 'and' with independent events |  |
+| add_mutually_exclusive_probabilities | math / Probability and conditional probability / compound_events | ours | add for 'or' with disjoint events |  |
+| at_least_one_using_complement | math / Probability and conditional probability / compound_events | ours | compute 1 minus the chance of none |  |
+| scale_sample_proportion_to_population | math / Inference from sample statistics and margin of error / sample_estimates | ours | multiply the sample share by the population size |  |
+| compute_sample_mean_or_proportion | math / Inference from sample statistics and margin of error / sample_estimates | ours | summarize the sample before estimating |  |
+| recognize_estimate_is_not_exact | math / Inference from sample statistics and margin of error / sample_estimates | ours | treat the estimate as approximate |  |
+| build_interval_from_estimate_and_margin | math / Inference from sample statistics and margin of error / margin_of_error | ours | estimate minus and plus the margin |  |
+| interpret_interval_as_plausible_values | math / Inference from sample statistics and margin of error / margin_of_error | ours | say which population values are reasonable |  |
+| effect_of_sample_size_on_margin | math / Inference from sample statistics and margin of error / margin_of_error | ours | know a larger sample gives a smaller margin |  |
+| judge_whether_a_value_is_plausible | math / Inference from sample statistics and margin of error / margin_of_error | ours | check if a value lies inside the interval |  |
+| identify_target_population | math / Inference from sample statistics and margin of error / population_generalization | ours | name the group the conclusion is about |  |
+| judge_sample_representativeness | math / Inference from sample statistics and margin of error / population_generalization | ours | decide whether the sample can speak for the population |  |
+| limit_conclusion_to_sampled_population | math / Inference from sample statistics and margin of error / population_generalization | ours | avoid generalizing beyond who was sampled |  |
+| distinguish_observational_study_from_experiment | math / Evaluating statistical claims: observational studies and experiments / study_design | ours | check whether treatments were assigned |  |
+| identify_treatment_and_control_groups | math / Evaluating statistical claims: observational studies and experiments / study_design | ours | name who received what |  |
+| spot_bias_or_confounding_in_design | math / Evaluating statistical claims: observational studies and experiments / study_design | ours | notice features that undermine a conclusion |  |
+| association_does_not_imply_causation | math / Evaluating statistical claims: observational studies and experiments / causation_vs_association | ours | avoid causal wording for observational data |  |
+| recognize_when_causal_claim_is_supported | math / Evaluating statistical claims: observational studies and experiments / causation_vs_association | ours | require random assignment for causation |  |
+| match_claim_wording_to_evidence | math / Evaluating statistical claims: observational studies and experiments / causation_vs_association | ours | choose the conclusion the data actually allow |  |
+| random_sampling_supports_generalization | math / Evaluating statistical claims: observational studies and experiments / random_sampling_assignment | ours | link random selection to population claims |  |
+| random_assignment_supports_causation | math / Evaluating statistical claims: observational studies and experiments / random_sampling_assignment | ours | link random assignment to cause-and-effect claims |  |
+| match_conclusion_to_design | math / Evaluating statistical claims: observational studies and experiments / random_sampling_assignment | ours | pair the allowed conclusion with the sampling and assignment used |  |
+| area_of_basic_polygons | math / Area and volume / area | ours | use the right formula for rectangles, triangles, parallelograms and trapezoids |  |
+| area_of_circle | math / Area and volume / area | ours | use pi r^2 with the radius, not the diameter |  |
+| area_of_composite_figure | math / Area and volume / area | ours | add or subtract simple shapes |  |
+| find_missing_length_from_area | math / Area and volume / area | ours | solve the area formula backward |  |
+| volume_of_prisms_and_cylinders | math / Area and volume / volume | ours | use base area times height |  |
+| volume_of_cones_pyramids_and_spheres | math / Area and volume / volume | ours | use the correct fraction or formula |  |
+| find_missing_dimension_from_volume | math / Area and volume / volume | ours | solve the volume formula backward |  |
+| track_units_of_volume | math / Area and volume / volume | ours | report cubic units and convert carefully |  |
+| surface_area_of_prisms_and_cylinders | math / Area and volume / surface_area_composite | ours | add the areas of every face |  |
+| decompose_composite_solid | math / Area and volume / surface_area_composite | ours | split a solid into known solids |  |
+| account_for_hidden_or_shared_faces | math / Area and volume / surface_area_composite | ours | leave out faces that are joined or not exposed |  |
+| scale_factor_for_lengths | math / Area and volume / scale_similarity | ours | multiply lengths by the scale factor k |  |
+| scale_factor_squared_for_areas | math / Area and volume / scale_similarity | ours | multiply areas by k^2 |  |
+| scale_factor_cubed_for_volumes | math / Area and volume / scale_similarity | ours | multiply volumes by k^3 |  |
+| use_supplementary_and_complementary_angles | math / Lines, angles, and triangles / angle_relationships | ours | sum to 180 or 90 degrees |  |
+| use_vertical_angles_are_equal | math / Lines, angles, and triangles / angle_relationships | ours | match opposite angles |  |
+| use_angles_around_a_point_and_on_a_line | math / Lines, angles, and triangles / angle_relationships | ours | sum to 360 or 180 degrees |  |
+| use_polygon_interior_angle_sum | math / Lines, angles, and triangles / angle_relationships | ours | apply (n - 2) times 180 |  |
+| use_triangle_angle_sum | math / Lines, angles, and triangles / triangle_properties | ours | three angles sum to 180 degrees |  |
+| use_isosceles_base_angles | math / Lines, angles, and triangles / triangle_properties | ours | equal sides face equal angles |  |
+| apply_triangle_inequality | math / Lines, angles, and triangles / triangle_properties | ours | bound the third side by the sum and difference |  |
+| use_exterior_angle_theorem | math / Lines, angles, and triangles / triangle_properties | ours | exterior angle equals the two remote interior angles |  |
+| identify_similar_triangles_by_angles | math / Lines, angles, and triangles / similarity_congruence | ours | find matching angles to prove similarity |  |
+| set_up_proportions_of_corresponding_sides | math / Lines, angles, and triangles / similarity_congruence | ours | match sides in the right order |  |
+| use_corresponding_parts_of_congruent_triangles | math / Lines, angles, and triangles / similarity_congruence | ours | transfer equal sides and angles |  |
+| use_corresponding_and_alternate_interior_angles | math / Lines, angles, and triangles / parallel_lines | ours | find equal angles at a transversal |  |
+| use_same_side_interior_angles | math / Lines, angles, and triangles / parallel_lines | ours | recognize that they sum to 180 degrees |  |
+| combine_parallel_line_angles_with_triangles | math / Lines, angles, and triangles / parallel_lines | ours | chain angle facts across a figure |  |
+| find_hypotenuse_with_pythagorean_theorem | math / Right triangles and trigonometry / pythagorean | ours | compute sqrt(a^2 + b^2) |  |
+| find_leg_with_pythagorean_theorem | math / Right triangles and trigonometry / pythagorean | ours | compute sqrt(c^2 - a^2) |  |
+| recognize_pythagorean_triples | math / Right triangles and trigonometry / pythagorean | ours | spot 3-4-5, 5-12-13 and multiples |  |
+| apply_pythagorean_theorem_to_distance_or_diagonal | math / Right triangles and trigonometry / pythagorean | ours | use it for diagonals and coordinate distances |  |
+| define_sine_cosine_tangent_as_side_ratios | math / Right triangles and trigonometry / trig_ratios | ours | use opposite, adjacent and hypotenuse correctly |  |
+| find_side_using_trig_ratio | math / Right triangles and trigonometry / trig_ratios | ours | set up and solve a ratio equation |  |
+| use_sine_cosine_complementary_relationship | math / Right triangles and trigonometry / trig_ratios | ours | sin(x) equals cos(90 - x) |  |
+| choose_correct_ratio_for_given_sides | math / Right triangles and trigonometry / trig_ratios | ours | pick the ratio from the sides that are known |  |
+| use_45_45_90_side_ratios | math / Right triangles and trigonometry / special_right_triangles | ours | legs equal, hypotenuse is leg times sqrt(2) |  |
+| use_30_60_90_side_ratios | math / Right triangles and trigonometry / special_right_triangles | ours | short leg, long leg times sqrt(3), hypotenuse twice the short leg |  |
+| recognize_special_triangle_from_angles_or_sides | math / Right triangles and trigonometry / special_right_triangles | ours | identify which special triangle applies |  |
+| altitude_to_hypotenuse_creates_similar_triangles | math / Right triangles and trigonometry / similar_right_triangles | ours | identify the three similar triangles |  |
+| set_up_proportions_in_similar_right_triangles | math / Right triangles and trigonometry / similar_right_triangles | ours | match corresponding sides |  |
+| equal_trig_ratios_in_similar_triangles | math / Right triangles and trigonometry / similar_right_triangles | ours | reuse a ratio across similar triangles |  |
+| arc_length_from_central_angle | math / Circles / arcs_sectors | ours | use (angle/360) times circumference |  |
+| sector_area_from_central_angle | math / Circles / arcs_sectors | ours | use (angle/360) times area of the circle |  |
+| convert_between_degrees_and_radians | math / Circles / arcs_sectors | ours | apply the pi radians = 180 degrees conversion |  |
+| use_fraction_of_circle | math / Circles / arcs_sectors | ours | express a part as a fraction of the whole circle |  |
+| read_center_and_radius_from_standard_form | math / Circles / circle_equations | ours | take (h, k) and r with correct signs |  |
+| complete_the_square_for_circle_equation | math / Circles / circle_equations | ours | rewrite a general equation to standard form |  |
+| write_circle_equation_from_center_and_radius | math / Circles / circle_equations | ours | write (x - h)^2 + (y - k)^2 = r^2 |  |
+| decide_if_point_is_on_inside_or_outside_circle | math / Circles / circle_equations | ours | compare distance with the radius |  |
+| central_angle_equals_intercepted_arc | math / Circles / central_inscribed_angles | ours | match the angle measure to its arc |  |
+| inscribed_angle_is_half_the_arc | math / Circles / central_inscribed_angles | ours | halve the intercepted arc |  |
+| use_angle_in_a_semicircle | math / Circles / central_inscribed_angles | ours | an angle on a diameter is 90 degrees |  |
+| inscribed_angles_on_same_arc_are_equal | math / Circles / central_inscribed_angles | ours | equate angles subtending the same arc |  |
+| tangent_is_perpendicular_to_radius | math / Circles / tangents_chords | ours | build a right angle at the point of tangency |  |
+| equal_tangent_segments_from_external_point | math / Circles / tangents_chords | ours | use two equal tangents |  |
+| perpendicular_from_center_bisects_chord | math / Circles / tangents_chords | ours | use half-chord right triangles |  |
+| use_chord_and_segment_relationships | math / Circles / tangents_chords | ours | relate chords and segments inside a circle |  |
+
+## rw_technique
+
+| option | applies_to | source | meaning_en | anlam_tr |
+|---|---|---|---|---|
+| use_surrounding_clues | rw / Words in Context | ours | look for context hints such as contrast, example or definition near the blank |  |
+| substitute_each_option | rw / Words in Context | ours | plug every choice into the sentence and test the meaning |  |
+| predict_before_looking | rw / Words in Context | ours | guess a fitting word before reading the choices |  |
+| match_connotation_and_tone | rw / Words in Context | ours | choose the word with the right positive, negative or neutral shade |  |
+| watch_for_multiple_meaning_words | rw / Words in Context | ours | check which sense of a familiar word the text uses |  |
+| summarize_each_sentence_function | rw / Text Structure and Purpose | ours | note what each sentence does (claim, example, contrast, result) |  |
+| name_the_overall_purpose_with_a_verb | rw / Text Structure and Purpose | ours | state the passage purpose as an action such as argue, describe or explain |  |
+| distinguish_main_claim_from_support | rw / Text Structure and Purpose | ours | separate the point from its evidence |  |
+| track_shifts_with_signal_words | rw / Text Structure and Purpose | ours | use words like however or for example to find structure |  |
+| summarize_each_text_separately | rw / Cross-Text Connections | ours | state each author's position before comparing |  |
+| compare_authors_positions | rw / Cross-Text Connections | ours | decide whether the texts agree, extend or challenge |  |
+| describe_relationship_precisely | rw / Cross-Text Connections | ours | match the precise verb (qualifies, rejects, supports) |  |
+| avoid_importing_ideas_between_texts | rw / Cross-Text Connections | ours | keep claims attached to the text that makes them |  |
+| separate_main_idea_from_detail | rw / Central Ideas and Details | ours | tell the overall point from an example |  |
+| paraphrase_the_passage_in_own_words | rw / Central Ideas and Details | ours | restate before looking at choices |  |
+| cover_the_whole_passage | rw / Central Ideas and Details | ours | check the answer fits the beginning, middle and end |  |
+| reject_too_narrow_or_too_broad_choices | rw / Central Ideas and Details | ours | match the scope of the passage |  |
+| match_claim_to_evidence_scope | rw / Command of Evidence | ours | pick evidence that is as specific or as general as the claim |  |
+| check_every_part_of_the_claim | rw / Command of Evidence | ours | make sure each piece of the claim is supported |  |
+| read_data_labels_units_and_axes | rw / Command of Evidence | ours | read titles, labels and units before choosing data |  |
+| predict_the_evidence_needed | rw / Command of Evidence | ours | decide what would prove the claim before reading options |  |
+| reject_related_but_irrelevant_evidence | rw / Command of Evidence | ours | discard true statements that do not bear on the claim |  |
+| stay_within_the_text | rw / Inferences | ours | choose only what the passage supports |  |
+| eliminate_too_strong_words | rw / Inferences | ours | be wary of always, never, all, only |  |
+| complete_the_logic_of_the_sentence | rw / Inferences | ours | use the text to predict the missing conclusion |  |
+| identify_what_must_be_true | rw / Inferences | ours | prefer the choice that necessarily follows |  |
+| identify_independent_clauses | rw / Boundaries | ours | find where a full sentence (subject plus verb) begins and ends |  |
+| match_punctuation_to_clause_type | rw / Boundaries | ours | pair each punctuation mark with the clause pattern it needs |  |
+| read_each_side_of_the_punctuation | rw / Boundaries | ours | test whether each side stands alone |  |
+| simplify_by_removing_nonessential_phrases | rw / Boundaries | ours | take out interrupters to see the core sentence |  |
+| find_the_subject_and_verb | rw / Form, Structure, and Sense | ours | locate the core subject and its verb |  |
+| cut_intervening_phrases_to_test | rw / Form, Structure, and Sense | ours | ignore phrases between subject and verb |  |
+| check_the_noun_each_pronoun_refers_to | rw / Form, Structure, and Sense | ours | link each pronoun to a clear antecedent |  |
+| use_surrounding_sentences_for_tense_and_number | rw / Form, Structure, and Sense | ours | pick forms that match the context |  |
+| identify_the_goal_first | rw / Rhetorical Synthesis | ours | read the stated goal before the notes |  |
+| use_only_the_required_notes | rw / Rhetorical Synthesis | ours | include just the information the goal needs |  |
+| check_audience_and_emphasis | rw / Rhetorical Synthesis | ours | match tone and focus to the audience named |  |
+| eliminate_options_missing_required_information | rw / Rhetorical Synthesis | ours | drop choices that skip a required point |  |
+| identify_the_relationship_between_sentences | rw / Transitions | ours | decide contrast, addition, cause, example or sequence |  |
+| predict_the_transition_type | rw / Transitions | ours | guess the logical word before looking at the choices |  |
+| reread_the_sentences_before_and_after | rw / Transitions | ours | use both sides to confirm the relationship |  |
+| know_transition_categories | rw / Transitions | ours | recognize which connectors signal which relationship |  |
+
+## rw_subskill
+
+| option | applies_to | source | meaning_en | anlam_tr |
+|---|---|---|---|---|
+| comma_splice_fix | rw / Boundaries | ours | repair two independent clauses joined only by a comma |  |
+| run_on_sentence_fix | rw / Boundaries | ours | separate clauses fused with no punctuation |  |
+| semicolon_and_colon_use | rw / Boundaries | ours | use semicolons between clauses and colons after a complete clause |  |
+| dash_and_parenthetical_pairing | rw / Boundaries | ours | keep paired dashes or commas consistent around an interrupter |  |
+| comma_with_nonessential_phrases | rw / Boundaries | ours | set off nonessential information and not essential information |  |
+| no_comma_between_subject_and_verb | rw / Boundaries | ours | avoid separating a subject from its verb |  |
+| subject_verb_agreement | rw / Form, Structure, and Sense | ours | match the verb to the true subject |  |
+| pronoun_antecedent_agreement | rw / Form, Structure, and Sense | ours | match a pronoun to its antecedent in number and person |  |
+| verb_tense_consistency | rw / Form, Structure, and Sense | ours | keep tense logical across the sentence or paragraph |  |
+| parallel_structure | rw / Form, Structure, and Sense | ours | keep items in a list or comparison in the same grammatical form |  |
+| modifier_placement | rw / Form, Structure, and Sense | ours | place a modifier next to the word it describes |  |
+| possessive_versus_plural | rw / Form, Structure, and Sense | ours | choose between plural s, possessive 's and contractions |  |
+| pronoun_case | rw / Form, Structure, and Sense | ours | choose subject or object form such as who versus whom |  |
+| verb_form_finite_versus_nonfinite | rw / Form, Structure, and Sense | ours | choose between finite verbs and -ing, to or participle forms |  |
+| noun_number_agreement | rw / Form, Structure, and Sense | ours | match singular and plural nouns to quantity words |  |
+| comparative_and_superlative_forms | rw / Form, Structure, and Sense | ours | use -er, more, -est and most correctly |  |
+
+## mistake_type
+
+| option | applies_to | source | meaning_en | anlam_tr |
+|---|---|---|---|---|
+| arithmetic_slip | math | ours | the setup is right but a calculation is off |  |
+| sign_error | math | ours | a plus or minus (or negative) is handled wrongly |  |
+| misread_question | math | ours | the question asked for something else than what was solved |  |
+| wrong_formula | math | ours | a formula that does not fit the problem was used |  |
+| formula_misapplied | math | ours | the right formula was used with wrong values or steps |  |
+| conceptual_confusion | math | ours | a key idea is misunderstood |  |
+| incomplete_solution | math | ours | stopped one step early or answered a partial quantity |  |
+| setup_error | math | ours | the equation or model was set up incorrectly |  |
+| unit_or_scale_error | math | ours | units, scale or a factor such as 2, 100 or 1000 was mishandled |  |
+| graph_or_table_misread | math | ours | a value was read wrongly from a graph or table |  |
+| rounding_or_estimation | math | ours | rounding or estimating led to a near but wrong value |  |
+| guessed | math | ours | no clear reasoning; likely a guess |  |
+| too_extreme | rw | ours | goes beyond the text with absolute or exaggerated wording |  |
+| out_of_scope | rw | ours | introduces information the text does not discuss |  |
+| partial_truth | rw | ours | true in part but wrong or incomplete overall |  |
+| reversed_relation | rw | ours | swaps cause and effect or the direction of a comparison |  |
+| wrong_inference | rw | ours | draws a conclusion the text does not support |  |
+| grammar_rule_confusion | rw | ours | breaks or misapplies a grammar rule |  |
+| punctuation_confusion | rw | ours | uses punctuation that does not fit the clause structure |  |
+| word_connotation_confusion | rw | ours | picks a word with the wrong shade of meaning |  |
+| wrong_register | rw | ours | has the wrong tone or level of formality |  |
+| ignored_context | rw | ours | overlooks a clue in the surrounding text |  |
+| misread_passage | rw | ours | misunderstands what the passage says |  |
+| guessed | rw | ours | no clear reasoning; likely a guess |  |
+
+## reading_suggestion
+
+| option | applies_to | source | meaning_en | anlam_tr |
+|---|---|---|---|---|
+| 19th- and 20th-century American and British novels | rw / passage_topic=literature / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| short stories | rw / passage_topic=literature / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| poetry | rw / passage_topic=literature / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| Jane Austen (Pride and Prejudice) | rw / passage_topic=literature / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Edith Wharton (short stories) | rw / passage_topic=literature / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Toni Morrison (Beloved) | rw / passage_topic=literature / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Langston Hughes (poems) | rw / passage_topic=literature / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Kate Chopin (short stories) | rw / passage_topic=literature / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Emily Dickinson (poems) | rw / passage_topic=literature / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| track the narrator's attitude | rw / passage_topic=literature / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| note how a character changes | rw / passage_topic=literature / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| paraphrase figurative language | rw / passage_topic=literature / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| primary sources and speeches | rw / passage_topic=history_social_studies / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| founding documents | rw / passage_topic=history_social_studies / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| essays on society and economics | rw / passage_topic=history_social_studies / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| Frederick Douglass (autobiographical writings) | rw / passage_topic=history_social_studies / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Abraham Lincoln (speeches) | rw / passage_topic=history_social_studies / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Susan B. Anthony (speeches) | rw / passage_topic=history_social_studies / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| The Federalist Papers | rw / passage_topic=history_social_studies / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Martin Luther King Jr. (letters and speeches) | rw / passage_topic=history_social_studies / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| identify the author's claim and audience | rw / passage_topic=history_social_studies / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| separate fact from opinion | rw / passage_topic=history_social_studies / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| note the historical setting | rw / passage_topic=history_social_studies / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| essays on art, music and architecture | rw / passage_topic=humanities / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| philosophy and ethics essays | rw / passage_topic=humanities / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| literary and cultural criticism | rw / passage_topic=humanities / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| Virginia Woolf (essays) | rw / passage_topic=humanities / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| John Berger (Ways of Seeing) | rw / passage_topic=humanities / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Aaron Copland (What to Listen for in Music) | rw / passage_topic=humanities / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Henry David Thoreau (essays) | rw / passage_topic=humanities / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Plato (Apology) | rw / passage_topic=humanities / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| follow how an argument is built | rw / passage_topic=humanities / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| restate the thesis in one sentence | rw / passage_topic=humanities / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| notice evaluative word choice | rw / passage_topic=humanities / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| research summaries | rw / passage_topic=science / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| science journalism | rw / passage_topic=science / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| popular science books | rw / passage_topic=science / areas | ours | STUDY SUGGESTION (not exam content) |  |
+| Rachel Carson (Silent Spring) | rw / passage_topic=science / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Carl Sagan (Cosmos) | rw / passage_topic=science / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| Oliver Sacks (case essays) | rw / passage_topic=science / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| science news articles that summarize a study | rw / passage_topic=science / example_authors_works | ours | STUDY SUGGESTION (not exam content) |  |
+| identify the question, method and finding | rw / passage_topic=science / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| read charts and captions closely | rw / passage_topic=science / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+| separate result from interpretation | rw / passage_topic=science / techniques | ours | STUDY SUGGESTION (not exam content) |  |
+
 ## difficulty
 
 | option | applies_to | source | meaning_en | anlam_tr |

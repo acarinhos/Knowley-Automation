@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from . import remediation as rm
 from . import taxonomy as tx
 
 TAXONOMY: dict[str, dict[str, list[str]]] = {
@@ -63,6 +64,48 @@ def _none_if_null(v):
     return None if v is None or (isinstance(v, str) and v.strip().lower() in _NULLS) or v == {} else v
 
 
+def _T(n):  # non-empty (after strip) text bounded to n chars
+    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=n)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class OptionDiag(_Strict):
+    is_correct: bool
+    mistake_type: Optional[str] = None  # id from MISTAKE_TYPES[section]; null for the correct option
+    why_tempting: _T(220)
+    gap_subskill: Optional[str] = None  # id from the sub-skill vocabulary; null for the correct option
+    fix: _T(220)
+
+
+class WrongAnswer(_Strict):  # grid_in: a typical wrong numeric answer
+    value: _T(20)
+    mistake_type: str
+    why: _T(220)
+    gap_subskill: str
+
+
+class ReadingSuggestions(_Strict):
+    areas: list[_T(120)] = Field(max_length=4)
+    example_authors_works: list[_T(120)] = Field(max_length=6)
+
+
+class Remediation(_Strict):
+    headline: _T(120)
+    study_topics: list[_T(120)] = Field(min_length=1, max_length=3)
+    techniques: list[_T(80)] = Field(default_factory=list, max_length=4)  # technique ids or short phrases
+    practice_tip: _T(250)
+    reading_suggestions: Optional[ReadingSuggestions] = None  # rw only
+
+
+class ExplanationV2(_Strict):
+    key_idea: _T(200)
+    steps: list[_T(200)] = Field(min_length=2, max_length=6)
+    common_trap: _T(200)
+
+
 class QuestionMeta(BaseModel):
     blueprint_id: Optional[str] = None
     provider: Optional[str] = None
@@ -102,6 +145,12 @@ class SATQuestion(BaseModel):
     difficulty_score: Optional[int] = Field(default=None, ge=tx.DIFFICULTY_BANDS["easy"][0], le=tx.DIFFICULTY_BANDS["hard"][1])
     tags: Optional[list[str]] = Field(default=None, max_length=tx.MAX_TAGS)
     taxonomy_version: Optional[int] = Field(default=None, ge=1)
+    # remediation fields (taxonomy_version 3; all optional, see remediation.py)
+    gap_subskills: Optional[list[str]] = Field(default=None, min_length=1, max_length=4)
+    option_diagnostics: Optional[dict[str, OptionDiag]] = None
+    common_wrong_answers: Optional[list[WrongAnswer]] = Field(default=None, min_length=1, max_length=3)
+    remediation: Optional[Remediation] = None
+    explanation_v2: Optional[ExplanationV2] = None
     order_in_module: Optional[int] = Field(default=None, ge=tx.ORDER_RANGE[0], le=tx.ORDER_RANGE[1])  # derived when a session is finalised
 
     @model_validator(mode="before")
@@ -126,12 +175,17 @@ class SATQuestion(BaseModel):
         tv = d.get("taxonomy_version")
         if isinstance(tv, int) and not isinstance(tv, bool) and tv < 2 and d.get("difficulty_score") is not None:  # old v1 doc (1-10 scale): normalise on load
             d["difficulty_score"], d["taxonomy_version"] = tx.legacy_score(d["difficulty_score"], d.get("difficulty")), tx.TAXONOMY_VERSION
+        bump = False
         if d.get("section") in TUR:
+            if any(d.get(k) is not None for k in tx.REMEDIATION_FIELDS) and not (isinstance(tv, int) and tv >= tx.REMEDIATION_VERSION):
+                bump = True
             der = tx.derive(d)
             d["visual_kind"], d["reading_level"] = der["visual_kind"], der["reading_level"]  # always recomputed (text may have been cleaned)
             for k in ("est_time_s", "taxonomy_version", "calculator"):
                 if d.get(k) is None:
                     d[k] = der[k]
+            if bump:
+                d["taxonomy_version"] = tx.REMEDIATION_VERSION
         return d
 
     @model_validator(mode="after")
@@ -153,6 +207,7 @@ class SATQuestion(BaseModel):
             raise ValueError(f"math_topic {self.math_topic!r} not valid for skill {self.skill!r}")
         if self.distractor_types is not None and self.answer_type != "mcq":
             raise ValueError("distractor_types only for mcq")
+        self._check_remediation()
         if self.answer_type == "mcq":
             o = self.options or {}
             if sorted(o) != ["A", "B", "C", "D"]:
@@ -167,3 +222,41 @@ class SATQuestion(BaseModel):
             if not _GRID_RE.match(self.correct_answer.strip()):
                 raise ValueError("grid_in answer must be numeric or a fraction")
         return self
+
+    def _check_remediation(self):
+        math = self.section == "math"
+        sub = rm.math_subskill_ids(self.skill, self.math_topic) if math else rm.rw_subskill_ids(self.skill)
+        mist = rm.mistake_ids(self.section)
+        g = self.gap_subskills
+        if g is not None and (len(set(g)) != len(g) or any(x not in sub for x in g)):
+            raise ValueError(f"gap_subskills must be unique ids valid for {self.skill!r}/{self.math_topic!r}: {g}")
+        if self.option_diagnostics is not None:
+            od = self.option_diagnostics
+            if self.answer_type != "mcq" or sorted(od) != ["A", "B", "C", "D"]:
+                raise ValueError("option_diagnostics: mcq only, with exactly keys A-D")
+            if [k for k, v in od.items() if v.is_correct] != [self.correct_answer]:
+                raise ValueError("option_diagnostics: exactly one is_correct option, and it must equal correct_answer")
+            for k, v in od.items():
+                if v.is_correct:
+                    if v.mistake_type is not None or v.gap_subskill is not None:
+                        raise ValueError(f"option_diagnostics[{k}]: mistake_type and gap_subskill must be null for the correct option")
+                elif v.mistake_type not in mist or v.gap_subskill not in sub:
+                    raise ValueError(f"option_diagnostics[{k}]: unknown mistake_type {v.mistake_type!r} or gap_subskill {v.gap_subskill!r}")
+        if self.common_wrong_answers is not None:
+            if self.answer_type != "grid_in":
+                raise ValueError("common_wrong_answers only for grid_in")
+            for w in self.common_wrong_answers:
+                if not _GRID_RE.match(w.value) or w.value == self.correct_answer.strip() or w.mistake_type not in mist or w.gap_subskill not in sub:
+                    raise ValueError(f"common_wrong_answers: bad entry {w.value!r}")
+        r = self.remediation
+        if r is not None:
+            if (bad := [t for t in r.techniques if rm.ID_RE.fullmatch(t) and t not in sub]):  # snake_case tokens must be vocab ids; other strings are short phrases
+                raise ValueError(f"remediation.techniques: unknown ids {bad}")
+            rs = r.reading_suggestions
+            if rs is not None:
+                if math:
+                    raise ValueError("remediation.reading_suggestions only for rw")
+                pools = [rm.READING_SUGGESTIONS[self.passage_topic]] if self.passage_topic else list(rm.READING_SUGGESTIONS.values())
+                for f in ("areas", "example_authors_works"):
+                    if (bad := [x for x in getattr(rs, f) if x not in {y for p in pools for y in p[f]}]):
+                        raise ValueError(f"remediation.reading_suggestions.{f}: not in READING_SUGGESTIONS for passage_topic: {bad}")

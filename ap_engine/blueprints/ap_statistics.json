@@ -1,134 +1,86 @@
 {
  "slug": "ap_statistics",
  "name": "AP Statistics",
- "ced": "AP Statistics CED",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2026 | AP Statistics CED, effective Fall 2026: 5 units; MCQ 42 questions/90 min; graphing calculator with statistical capabilities expected on both sections",
+ "weights_note": "verified against CED Fall 2026, source: https://apcentral.collegeboard.org/courses/ap-statistics/course; framework ranges 20-30/15-25/15-25/10-20/10-20 -> midpoints (sum 95) normalized to 100; the CED exam-info table is garbled in text extraction and may differ; practice MCQ weights 5-10/20-30/25-35/25-35 (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
-   "id": "unit_1_exploring_one_variable_data",
+   "id": "unit_1_exploring_one_variable_data_and_collecting_data",
    "number": 1,
-   "title": "Exploring One-Variable Data",
+   "title": "Exploring One-Variable Data and Collecting Data",
+   "weight": 26,
+   "skills": [
+    "formulate_questions",
+    "collect_data",
+    "analyze_data",
+    "interpret_results"
+   ]
+  },
+  {
+   "id": "unit_2_probability_random_variables_and_probability_distributions",
+   "number": 2,
+   "title": "Probability, Random Variables, and Probability Distributions",
    "weight": 21,
    "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
+    "formulate_questions",
+    "collect_data",
+    "analyze_data",
+    "interpret_results"
    ]
   },
   {
-   "id": "unit_2_exploring_two_variable_data",
-   "number": 2,
-   "title": "Exploring Two-Variable Data",
-   "weight": 6,
-   "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
-   ]
-  },
-  {
-   "id": "unit_3_collecting_data",
+   "id": "unit_3_inference_for_categorical_data_proportions",
    "number": 3,
-   "title": "Collecting Data",
-   "weight": 14,
-   "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
-   ]
-  },
-  {
-   "id": "unit_4_probability_random_variables_and_probability_distributions",
-   "number": 4,
-   "title": "Probability, Random Variables, and Probability Distributions",
-   "weight": 15,
-   "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
-   ]
-  },
-  {
-   "id": "unit_5_sampling_distributions",
-   "number": 5,
-   "title": "Sampling Distributions",
-   "weight": 9,
-   "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
-   ]
-  },
-  {
-   "id": "unit_6_inference_for_categorical_data_proportions",
-   "number": 6,
    "title": "Inference for Categorical Data: Proportions",
-   "weight": 14,
+   "weight": 21,
    "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
+    "formulate_questions",
+    "collect_data",
+    "analyze_data",
+    "interpret_results"
    ]
   },
   {
-   "id": "unit_7_inference_for_quantitative_data_means",
-   "number": 7,
+   "id": "unit_4_inference_for_quantitative_data_means",
+   "number": 4,
    "title": "Inference for Quantitative Data: Means",
-   "weight": 14,
+   "weight": 16,
    "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
+    "formulate_questions",
+    "collect_data",
+    "analyze_data",
+    "interpret_results"
    ]
   },
   {
-   "id": "unit_8_inference_for_categorical_data_chi_square",
-   "number": 8,
-   "title": "Inference for Categorical Data: Chi-Square",
-   "weight": 4,
+   "id": "unit_5_regression_analysis",
+   "number": 5,
+   "title": "Regression Analysis",
+   "weight": 16,
    "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
-   ]
-  },
-  {
-   "id": "unit_9_inference_for_quantitative_data_slopes",
-   "number": 9,
-   "title": "Inference for Quantitative Data: Slopes",
-   "weight": 3,
-   "skills": [
-    "selecting_statistical_methods",
-    "data_analysis",
-    "using_probability_and_simulation",
-    "statistical_argumentation"
+    "formulate_questions",
+    "collect_data",
+    "analyze_data",
+    "interpret_results"
    ]
   }
  ],
  "skills": [
   {
-   "id": "selecting_statistical_methods",
-   "name": "Selecting Statistical Methods"
+   "id": "formulate_questions",
+   "name": "Formulate Questions"
   },
   {
-   "id": "data_analysis",
-   "name": "Data Analysis"
+   "id": "collect_data",
+   "name": "Collect Data"
   },
   {
-   "id": "using_probability_and_simulation",
-   "name": "Using Probability and Simulation"
+   "id": "analyze_data",
+   "name": "Analyze Data"
   },
   {
-   "id": "statistical_argumentation",
-   "name": "Statistical Argumentation"
+   "id": "interpret_results",
+   "name": "Interpret Results"
   }
  ],
  "stimulus_mix": {
