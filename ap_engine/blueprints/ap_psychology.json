@@ -1,0 +1,131 @@
+{
+ "slug": "ap_psychology",
+ "name": "AP Psychology",
+ "ced": "AP Psychology CED",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_scientific_foundations_of_psychology",
+   "number": 1,
+   "title": "Scientific Foundations of Psychology",
+   "weight": 13,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_2_biological_bases_of_behavior",
+   "number": 2,
+   "title": "Biological Bases of Behavior",
+   "weight": 10,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_3_sensation_and_perception",
+   "number": 3,
+   "title": "Sensation and Perception",
+   "weight": 7,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_4_learning",
+   "number": 4,
+   "title": "Learning",
+   "weight": 8,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_5_cognitive_psychology",
+   "number": 5,
+   "title": "Cognitive Psychology",
+   "weight": 16,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_6_developmental_psychology",
+   "number": 6,
+   "title": "Developmental Psychology",
+   "weight": 8,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_7_motivation_emotion_and_personality",
+   "number": 7,
+   "title": "Motivation, Emotion, and Personality",
+   "weight": 14,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_8_clinical_psychology",
+   "number": 8,
+   "title": "Clinical Psychology",
+   "weight": 15,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_9_social_psychology",
+   "number": 9,
+   "title": "Social Psychology",
+   "weight": 9,
+   "skills": [
+    "concept_application",
+    "research_design",
+    "data_interpretation"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "concept_application",
+   "name": "Concept Application"
+  },
+  {
+   "id": "research_design",
+   "name": "Research Design"
+  },
+  {
+   "id": "data_interpretation",
+   "name": "Data Interpretation"
+  }
+ ],
+ "stimulus_mix": {
+  "none": 60,
+  "text_passage": 15,
+  "data_table": 10,
+  "graph_chart": 15
+ },
+ "calculator": {
+  "policy": "never",
+  "allowed_share": 0.0
+ }
+}

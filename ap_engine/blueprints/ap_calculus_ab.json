@@ -1,0 +1,132 @@
+{
+ "slug": "ap_calculus_ab",
+ "name": "AP Calculus AB",
+ "ced": "AP Calculus AB/BC CED (MCQ Part A no calculator, Part B graphing calculator; about 2/3 vs 1/3)",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_limits_and_continuity",
+   "number": 1,
+   "title": "Limits and Continuity",
+   "weight": 11,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_2_differentiation_definition_and_fundamental_properties",
+   "number": 2,
+   "title": "Differentiation: Definition and Fundamental Properties",
+   "weight": 11,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_3_differentiation_composite_implicit_and_inverse_functions",
+   "number": 3,
+   "title": "Differentiation: Composite, Implicit, and Inverse Functions",
+   "weight": 11,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_4_contextual_applications_of_differentiation",
+   "number": 4,
+   "title": "Contextual Applications of Differentiation",
+   "weight": 12,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_5_analytical_applications_of_differentiation",
+   "number": 5,
+   "title": "Analytical Applications of Differentiation",
+   "weight": 16,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_6_integration_and_accumulation_of_change",
+   "number": 6,
+   "title": "Integration and Accumulation of Change",
+   "weight": 18,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_7_differential_equations",
+   "number": 7,
+   "title": "Differential Equations",
+   "weight": 9,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  },
+  {
+   "id": "unit_8_applications_of_integration",
+   "number": 8,
+   "title": "Applications of Integration",
+   "weight": 12,
+   "skills": [
+    "implementing_mathematical_processes",
+    "connecting_representations",
+    "justification",
+    "communication_and_notation"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "implementing_mathematical_processes",
+   "name": "Implementing Mathematical Processes"
+  },
+  {
+   "id": "connecting_representations",
+   "name": "Connecting Representations"
+  },
+  {
+   "id": "justification",
+   "name": "Justification"
+  },
+  {
+   "id": "communication_and_notation",
+   "name": "Communication and Notation"
+  }
+ ],
+ "stimulus_mix": {
+  "none": 55,
+  "graph_chart": 20,
+  "data_table": 15,
+  "equation_set": 10
+ },
+ "calculator": {
+  "policy": "mixed",
+  "allowed_share": 0.33
+ }
+}

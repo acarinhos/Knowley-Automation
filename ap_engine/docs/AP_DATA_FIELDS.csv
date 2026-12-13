@@ -1,0 +1,32 @@
+﻿key,type,allowed_values,filled_by,purpose
+id,string,any,pipeline,Slot id inside a generation session (the Firestore document id is a content hash of course+stem+stimulus).
+exam,string,AP,derived,Exam family; always AP in this collection.
+course,string,ap_english_language | ap_us_history | ap_psychology | ap_calculus_ab | ap_english_literature | ap_physics_1 | ap_biology | ap_world_history | ap_statistics | ap_precalculus,pipeline,AP course slug (set by code from the plan slot).
+unit,string,"unit id from the course blueprint, e.g. unit_3_land_based_empires",pipeline,College Board CED unit (or period) of the course.
+skill,string,skill id from the course blueprint,pipeline,CED skill / practice category tested (per course).
+question_type,string,mcq | frq | dbq | leq | saq (only mcq is generated in v1),pipeline,Item format. frq/dbq/leq/saq are reserved for later.
+stimulus_type,string,none | text_passage | primary_source | data_table | graph_chart | diagram | image_described | code_snippet | equation_set,generator,Kind of stimulus the question is built on.
+stimulus,string | null,free text (null when stimulus_type is none),generator,"The stimulus as text: passage, source, table rows, described graph/diagram/image, code, or equations."
+stem,string,free text,generator,The question text itself.
+options,map,keys A-D,generator,"Four answer choices, exactly one correct."
+options.A,string,free text,generator,Choice A text.
+options.B,string,free text,generator,Choice B text.
+options.C,string,free text,generator,Choice C text.
+options.D,string,free text,generator,Choice D text.
+correct_answer,string,A | B | C | D,generator,The key.
+explanation,string,free text,generator,Rationale: why the key is right and why each other option is wrong.
+difficulty,string,easy | medium | hard,pipeline,Coarse difficulty requested by the plan.
+difficulty_score,int | null,"1-5; easy 1-2, medium 3, hard 4-5",pipeline,"Fine difficulty on the AP scale (1-5, not the SAT 1-7 scale), consistent with `difficulty`."
+cognitive_level,string | null,recall | application | analysis,generator,"Cognitive demand: recall, application or analysis."
+distractor_types,list[string] | null,common_misconception | partial_truth | reversed_relation | wrong_time_or_place | out_of_scope | calculation_error | overgeneralization | plausible_but_unsupported | other,generator,How the wrong options are wrong.
+calculator_allowed,bool,true | false,pipeline,Whether a calculator is allowed for this question (from the course calculator rule).
+est_time_s,int,20-300 (default 75),derived,Estimated solving time in seconds (AP MCQ ~ 60-90 s).
+order_in_set,int | null,1-80,pipeline,"1-based position of the question inside its generated set (course session), easiest to hardest."
+tags,list[string] | null,up to 6 snake_case slugs,generator,Short free-form English keywords.
+taxonomy_version,int,1,derived,Version of this metadata scheme the fields follow.
+language,string,en,derived,Language of the question text (English only).
+session_id,string,free text,pipeline,Generation session that wrote the document.
+meta.provider,string | null,gemini | groq | cohere | nvidia | claude | ...,pipeline,LLM provider that wrote the question.
+meta.model,string | null,free text,pipeline,Model name used.
+meta.created_at,string,ISO-8601 UTC,pipeline,Creation time.
+meta.originality_score,float | null,0-1,pipeline,Similarity-based originality score (1 = nothing shared).

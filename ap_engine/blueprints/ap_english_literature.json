@@ -1,0 +1,167 @@
+{
+ "slug": "ap_english_literature",
+ "name": "AP English Literature and Composition",
+ "ced": "AP English Literature and Composition CED (MCQ sets on original prose and poetry passages)",
+ "weights_note": "approximate, verify against CED; the CED does not publish exam weights per unit, these are an even split",
+ "units": [
+  {
+   "id": "unit_1_short_fiction_i",
+   "number": 1,
+   "title": "Short Fiction I",
+   "weight": 12,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_2_poetry_i",
+   "number": 2,
+   "title": "Poetry I",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_3_longer_fiction_or_drama_i",
+   "number": 3,
+   "title": "Longer Fiction or Drama I",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_4_short_fiction_ii",
+   "number": 4,
+   "title": "Short Fiction II",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_5_poetry_ii",
+   "number": 5,
+   "title": "Poetry II",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_6_longer_fiction_or_drama_ii",
+   "number": 6,
+   "title": "Longer Fiction or Drama II",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_7_short_fiction_iii",
+   "number": 7,
+   "title": "Short Fiction III",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_8_poetry_iii",
+   "number": 8,
+   "title": "Poetry III",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  },
+  {
+   "id": "unit_9_longer_fiction_or_drama_iii",
+   "number": 9,
+   "title": "Longer Fiction or Drama III",
+   "weight": 11,
+   "skills": [
+    "character",
+    "setting",
+    "structure",
+    "narration",
+    "figurative_language",
+    "literary_argumentation"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "character",
+   "name": "Character"
+  },
+  {
+   "id": "setting",
+   "name": "Setting"
+  },
+  {
+   "id": "structure",
+   "name": "Structure"
+  },
+  {
+   "id": "narration",
+   "name": "Narration"
+  },
+  {
+   "id": "figurative_language",
+   "name": "Figurative Language"
+  },
+  {
+   "id": "literary_argumentation",
+   "name": "Literary Argumentation"
+  }
+ ],
+ "stimulus_mix": {
+  "text_passage": 100
+ },
+ "calculator": {
+  "policy": "never",
+  "allowed_share": 0.0
+ }
+}

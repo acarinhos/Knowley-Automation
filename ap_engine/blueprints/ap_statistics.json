@@ -1,0 +1,144 @@
+{
+ "slug": "ap_statistics",
+ "name": "AP Statistics",
+ "ced": "AP Statistics CED",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_exploring_one_variable_data",
+   "number": 1,
+   "title": "Exploring One-Variable Data",
+   "weight": 21,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_2_exploring_two_variable_data",
+   "number": 2,
+   "title": "Exploring Two-Variable Data",
+   "weight": 6,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_3_collecting_data",
+   "number": 3,
+   "title": "Collecting Data",
+   "weight": 14,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_4_probability_random_variables_and_probability_distributions",
+   "number": 4,
+   "title": "Probability, Random Variables, and Probability Distributions",
+   "weight": 15,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_5_sampling_distributions",
+   "number": 5,
+   "title": "Sampling Distributions",
+   "weight": 9,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_6_inference_for_categorical_data_proportions",
+   "number": 6,
+   "title": "Inference for Categorical Data: Proportions",
+   "weight": 14,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_7_inference_for_quantitative_data_means",
+   "number": 7,
+   "title": "Inference for Quantitative Data: Means",
+   "weight": 14,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_8_inference_for_categorical_data_chi_square",
+   "number": 8,
+   "title": "Inference for Categorical Data: Chi-Square",
+   "weight": 4,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  },
+  {
+   "id": "unit_9_inference_for_quantitative_data_slopes",
+   "number": 9,
+   "title": "Inference for Quantitative Data: Slopes",
+   "weight": 3,
+   "skills": [
+    "selecting_statistical_methods",
+    "data_analysis",
+    "using_probability_and_simulation",
+    "statistical_argumentation"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "selecting_statistical_methods",
+   "name": "Selecting Statistical Methods"
+  },
+  {
+   "id": "data_analysis",
+   "name": "Data Analysis"
+  },
+  {
+   "id": "using_probability_and_simulation",
+   "name": "Using Probability and Simulation"
+  },
+  {
+   "id": "statistical_argumentation",
+   "name": "Statistical Argumentation"
+  }
+ ],
+ "stimulus_mix": {
+  "none": 25,
+  "data_table": 25,
+  "graph_chart": 35,
+  "text_passage": 15
+ },
+ "calculator": {
+  "policy": "always",
+  "allowed_share": 1.0
+ }
+}

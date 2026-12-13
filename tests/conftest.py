@@ -9,7 +9,7 @@ import subprocess
 
 import pytest
 
-WRITE_FLAGS = ("KNOWLEY_GENERATION_WRITES_ENABLED", "KNOWLEY_QUESTION_EDITS_ENABLED")
+WRITE_FLAGS = ("KNOWLEY_GENERATION_WRITES_ENABLED", "KNOWLEY_QUESTION_EDITS_ENABLED", "AP_GENERATION_WRITES_ENABLED")
 FS_MSG = "tests must not touch real Firestore"
 
 
@@ -19,7 +19,7 @@ def _strip_flags():
 
 
 def _wrap_dotenv():
-    # .env loading (sat_engine.config, core.*, database.*) must never turn the write flags back on.
+    # .env loading (sat_engine.config, ap_engine.config, core.*, database.*) must never turn the write flags back on.
     import dotenv
     import dotenv.main
 

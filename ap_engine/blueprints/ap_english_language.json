@@ -1,0 +1,129 @@
+{
+ "slug": "ap_english_language",
+ "name": "AP English Language and Composition",
+ "ced": "AP English Language and Composition CED (MCQ: reading and writing question sets on nonfiction passages)",
+ "weights_note": "approximate, verify against CED; the CED does not publish exam weights per unit, these are an even reading/writing split; unit list/count to be verified against current CED",
+ "units": [
+  {
+   "id": "unit_1_rhetorical_situation_reading",
+   "number": 1,
+   "title": "Rhetorical Situation: Reading",
+   "weight": 14,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_2_claims_and_evidence_reading",
+   "number": 2,
+   "title": "Claims and Evidence: Reading",
+   "weight": 14,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_3_reasoning_and_organization_reading",
+   "number": 3,
+   "title": "Reasoning and Organization: Reading",
+   "weight": 14,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_4_style_reading",
+   "number": 4,
+   "title": "Style: Reading",
+   "weight": 13,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_5_rhetorical_situation_writing",
+   "number": 5,
+   "title": "Rhetorical Situation: Writing",
+   "weight": 11,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_6_claims_and_evidence_writing",
+   "number": 6,
+   "title": "Claims and Evidence: Writing",
+   "weight": 11,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_7_reasoning_and_organization_writing",
+   "number": 7,
+   "title": "Reasoning and Organization: Writing",
+   "weight": 11,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  },
+  {
+   "id": "unit_8_style_writing",
+   "number": 8,
+   "title": "Style: Writing",
+   "weight": 12,
+   "skills": [
+    "rhetorical_situation",
+    "claims_and_evidence",
+    "reasoning_and_organization",
+    "style"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "rhetorical_situation",
+   "name": "Rhetorical Situation"
+  },
+  {
+   "id": "claims_and_evidence",
+   "name": "Claims and Evidence"
+  },
+  {
+   "id": "reasoning_and_organization",
+   "name": "Reasoning and Organization"
+  },
+  {
+   "id": "style",
+   "name": "Style"
+  }
+ ],
+ "stimulus_mix": {
+  "text_passage": 100
+ },
+ "calculator": {
+  "policy": "never",
+  "allowed_share": 0.0
+ }
+}

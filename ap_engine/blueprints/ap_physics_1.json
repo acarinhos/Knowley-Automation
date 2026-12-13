@@ -1,0 +1,145 @@
+{
+ "slug": "ap_physics_1",
+ "name": "AP Physics 1: Algebra-Based",
+ "ced": "AP Physics 1 CED (unit list and weights follow the revised course; verify the unit set for the exam year)",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_kinematics",
+   "number": 1,
+   "title": "Kinematics",
+   "weight": 14,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_2_force_and_translational_dynamics",
+   "number": 2,
+   "title": "Force and Translational Dynamics",
+   "weight": 18,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_3_work_energy_and_power",
+   "number": 3,
+   "title": "Work, Energy, and Power",
+   "weight": 18,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_4_linear_momentum",
+   "number": 4,
+   "title": "Linear Momentum",
+   "weight": 12,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_5_torque_and_rotational_dynamics",
+   "number": 5,
+   "title": "Torque and Rotational Dynamics",
+   "weight": 12,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_6_energy_and_momentum_of_rotating_systems",
+   "number": 6,
+   "title": "Energy and Momentum of Rotating Systems",
+   "weight": 5,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_7_oscillations",
+   "number": 7,
+   "title": "Oscillations",
+   "weight": 10,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  },
+  {
+   "id": "unit_8_fluids",
+   "number": 8,
+   "title": "Fluids",
+   "weight": 11,
+   "skills": [
+    "creating_representations",
+    "mathematical_routines",
+    "scientific_questioning",
+    "data_analysis",
+    "argumentation"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "creating_representations",
+   "name": "Creating Representations"
+  },
+  {
+   "id": "mathematical_routines",
+   "name": "Mathematical Routines"
+  },
+  {
+   "id": "scientific_questioning",
+   "name": "Scientific Questioning"
+  },
+  {
+   "id": "data_analysis",
+   "name": "Data Analysis"
+  },
+  {
+   "id": "argumentation",
+   "name": "Argumentation"
+  }
+ ],
+ "stimulus_mix": {
+  "none": 40,
+  "graph_chart": 20,
+  "diagram": 25,
+  "data_table": 10,
+  "equation_set": 5
+ },
+ "calculator": {
+  "policy": "always",
+  "allowed_share": 1.0
+ }
+}

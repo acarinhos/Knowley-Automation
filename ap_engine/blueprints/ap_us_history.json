@@ -1,0 +1,157 @@
+{
+ "slug": "ap_us_history",
+ "name": "AP United States History",
+ "ced": "AP United States History CED (MCQ in sets of 3-4 questions on a stimulus)",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_period_1_1491_1607",
+   "number": 1,
+   "title": "Period 1: 1491-1607",
+   "weight": 5,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_2_period_2_1607_1754",
+   "number": 2,
+   "title": "Period 2: 1607-1754",
+   "weight": 7,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_3_period_3_1754_1800",
+   "number": 3,
+   "title": "Period 3: 1754-1800",
+   "weight": 14,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_4_period_4_1800_1848",
+   "number": 4,
+   "title": "Period 4: 1800-1848",
+   "weight": 14,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_5_period_5_1844_1877",
+   "number": 5,
+   "title": "Period 5: 1844-1877",
+   "weight": 14,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_6_period_6_1865_1898",
+   "number": 6,
+   "title": "Period 6: 1865-1898",
+   "weight": 14,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_7_period_7_1890_1945",
+   "number": 7,
+   "title": "Period 7: 1890-1945",
+   "weight": 14,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_8_period_8_1945_1980",
+   "number": 8,
+   "title": "Period 8: 1945-1980",
+   "weight": 14,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_9_period_9_1980_present",
+   "number": 9,
+   "title": "Period 9: 1980-Present",
+   "weight": 4,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "developments_and_processes",
+   "name": "Developments and Processes"
+  },
+  {
+   "id": "sourcing_and_situation",
+   "name": "Sourcing and Situation"
+  },
+  {
+   "id": "claims_and_evidence_in_sources",
+   "name": "Claims and Evidence in Sources"
+  },
+  {
+   "id": "contextualization",
+   "name": "Contextualization"
+  },
+  {
+   "id": "making_connections",
+   "name": "Making Connections"
+  }
+ ],
+ "stimulus_mix": {
+  "primary_source": 40,
+  "text_passage": 25,
+  "image_described": 20,
+  "graph_chart": 15
+ },
+ "calculator": {
+  "policy": "never",
+  "allowed_share": 0.0
+ }
+}

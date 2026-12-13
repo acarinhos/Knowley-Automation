@@ -1,0 +1,157 @@
+{
+ "slug": "ap_world_history",
+ "name": "AP World History: Modern",
+ "ced": "AP World History: Modern CED (MCQ in sets of 3-4 questions on a stimulus)",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_the_global_tapestry",
+   "number": 1,
+   "title": "The Global Tapestry",
+   "weight": 10,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_2_networks_of_exchange",
+   "number": 2,
+   "title": "Networks of Exchange",
+   "weight": 10,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_3_land_based_empires",
+   "number": 3,
+   "title": "Land-Based Empires",
+   "weight": 13,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_4_transoceanic_interconnections",
+   "number": 4,
+   "title": "Transoceanic Interconnections",
+   "weight": 13,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_5_revolutions",
+   "number": 5,
+   "title": "Revolutions",
+   "weight": 13,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_6_consequences_of_industrialization",
+   "number": 6,
+   "title": "Consequences of Industrialization",
+   "weight": 13,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_7_global_conflict",
+   "number": 7,
+   "title": "Global Conflict",
+   "weight": 9,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_8_cold_war_and_decolonization",
+   "number": 8,
+   "title": "Cold War and Decolonization",
+   "weight": 9,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  },
+  {
+   "id": "unit_9_globalization",
+   "number": 9,
+   "title": "Globalization",
+   "weight": 10,
+   "skills": [
+    "developments_and_processes",
+    "sourcing_and_situation",
+    "claims_and_evidence_in_sources",
+    "contextualization",
+    "making_connections"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "developments_and_processes",
+   "name": "Developments and Processes"
+  },
+  {
+   "id": "sourcing_and_situation",
+   "name": "Sourcing and Situation"
+  },
+  {
+   "id": "claims_and_evidence_in_sources",
+   "name": "Claims and Evidence in Sources"
+  },
+  {
+   "id": "contextualization",
+   "name": "Contextualization"
+  },
+  {
+   "id": "making_connections",
+   "name": "Making Connections"
+  }
+ ],
+ "stimulus_mix": {
+  "primary_source": 40,
+  "text_passage": 20,
+  "image_described": 25,
+  "graph_chart": 15
+ },
+ "calculator": {
+  "policy": "never",
+  "allowed_share": 0.0
+ }
+}

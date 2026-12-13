@@ -1,0 +1,65 @@
+{
+ "slug": "ap_precalculus",
+ "name": "AP Precalculus",
+ "ced": "AP Precalculus CED (Unit 4 is not assessed on the AP Exam and is omitted; Section I Part A no calculator, Part B graphing calculator)",
+ "weights_note": "approximate, verify against CED",
+ "units": [
+  {
+   "id": "unit_1_polynomial_and_rational_functions",
+   "number": 1,
+   "title": "Polynomial and Rational Functions",
+   "weight": 35,
+   "skills": [
+    "procedural_and_symbolic_fluency",
+    "multiple_representations",
+    "communication_and_reasoning"
+   ]
+  },
+  {
+   "id": "unit_2_exponential_and_logarithmic_functions",
+   "number": 2,
+   "title": "Exponential and Logarithmic Functions",
+   "weight": 30,
+   "skills": [
+    "procedural_and_symbolic_fluency",
+    "multiple_representations",
+    "communication_and_reasoning"
+   ]
+  },
+  {
+   "id": "unit_3_trigonometric_and_polar_functions",
+   "number": 3,
+   "title": "Trigonometric and Polar Functions",
+   "weight": 35,
+   "skills": [
+    "procedural_and_symbolic_fluency",
+    "multiple_representations",
+    "communication_and_reasoning"
+   ]
+  }
+ ],
+ "skills": [
+  {
+   "id": "procedural_and_symbolic_fluency",
+   "name": "Procedural and Symbolic Fluency"
+  },
+  {
+   "id": "multiple_representations",
+   "name": "Multiple Representations"
+  },
+  {
+   "id": "communication_and_reasoning",
+   "name": "Communication and Reasoning"
+  }
+ ],
+ "stimulus_mix": {
+  "none": 50,
+  "graph_chart": 25,
+  "data_table": 15,
+  "equation_set": 10
+ },
+ "calculator": {
+  "policy": "mixed",
+  "allowed_share": 0.3
+ }
+}
