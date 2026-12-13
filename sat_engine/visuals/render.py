@@ -188,7 +188,7 @@ def _facts(s):
         sums = {}
         for j, col in enumerate(s.columns):
             vals = [r[j] for r in s.rows]
-            if all(isinstance(x, (int, float)) for x in vals):
+            if vals and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in vals):
                 sums[col] = sum(vals)
         return {"n_rows": len(s.rows), "column_sums": sums}
     if k == "number_line":
@@ -243,7 +243,50 @@ def _facts(s):
 def facts(spec_dict: dict) -> dict:
     """Ground-truth quantities computed from the spec (validated first). Floats rounded to 6 dp."""
     s = parse_spec(spec_dict)
-    return _r({"kind": s.kind if s.kind != "geometry" else f"geometry:{s.shape}", **_facts(s)})
+    d = {"kind": s.kind if s.kind != "geometry" else f"geometry:{s.shape}", **_facts(s)}
+    if x := _derived(s):
+        d["derived"] = x
+    return _r(d)
+
+
+def _consec(vals, cap=8):
+    """|differences| of CONSECUTIVE drawn numbers only (never all pairs: keeps the facts pool tight)."""
+    v = list(vals)[:cap]
+    return [abs(b - a) for a, b in zip(v, v[1:])]
+
+
+def _derived(s):
+    """Extra exactly-derivable numbers (no rounding policy, no judgement calls); kept small."""
+    k = s.kind
+    if k == "function_graph":
+        pts = (s.points or [])[:8]
+        return {"dx": _consec(p.x for p in pts), "dy": _consec(p.y for p in pts)} if len(pts) > 1 else {}
+    if k == "scatter_with_line":
+        x, y = [p[0] for p in s.points], [p[1] for p in s.points]
+        return {"min_x": min(x), "max_x": max(x), "min_y": min(y), "max_y": max(y), "range_x": max(x) - min(x),
+                "range_y": max(y) - min(y), "sum_x": sum(x), "sum_y": sum(y)}
+    if k == "bar_chart":
+        return {"n_categories": len(s.values), "max_minus_min": max(s.values) - min(s.values), "consecutive_diffs": _consec(s.values)}
+    if k == "histogram":
+        c, e = s.counts, s.bin_edges
+        return {"n_bins": len(c), "max_count": max(c), "min_count": min(c), "range": e[-1] - e[0]}
+    if k == "dot_plot":
+        return {"sum": sum(s.values)}
+    if k == "table":
+        d = {}
+        for j, col in enumerate(s.columns):
+            vals = [r[j] for r in s.rows]
+            if vals and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in vals):
+                d[col] = {"min": min(vals), "max": max(vals), "mean": sum(vals) / len(vals)}
+        return {"n_cols": len(s.columns), "columns": d}
+    if k == "number_line":
+        v = [p.value for p in s.points][:6]
+        return {"distances": _consec(v), "midpoints": [(a + b) / 2 for a, b in zip(v, v[1:])]}
+    if k == "coordinate_lines":
+        return {"x_intercepts": [-ln.b / ln.m for ln in s.lines if ln.m]}
+    if k == "circle_sector":
+        return {"diameter": 2 * s.radius}
+    return {}
 
 
 # ---------------------------------------------------------------- drawing

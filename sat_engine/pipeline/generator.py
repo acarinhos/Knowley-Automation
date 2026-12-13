@@ -248,7 +248,7 @@ def build_prompt(slot) -> str:
     extra = ""
     if slot.needs_visual:
         shape["figure"] = "a JSON OBJECT (not a string) figure spec"
-        shape["figure_values"] = ("object of numbers read off the figure that the answer relies on (omit or {} if the answer does not depend on read-off values)")
+        shape["figure_values"] = ("object of numbers read off the figure that the answer relies on (omit or {} if the answer does not depend on read-off values); each must be a number the figure spec determines exactly (given, intercept, vertex, sum, difference, min, max, total), never an estimate")
         kinds = [bp["visual_kind"]] if bp.get("visual_kind") in FIGURE_EXAMPLES else list(FIGURE_EXAMPLES)
         extra = ("\nThe stem must refer to the figure (e.g. 'The graph shown...'). Valid figure kinds with a compact example each; "
                  "pick the one that fits and copy its exact field names: "
