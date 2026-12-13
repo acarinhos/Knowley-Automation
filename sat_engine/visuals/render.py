@@ -158,7 +158,7 @@ def _lin_intersection(a, b):
 def _facts(s):
     k = s.kind
     if k == "function_graph":
-        return {"curves": [_curve_facts(c) for c in s.curves]}
+        return {"curves": [_curve_facts(c) for c in s.curves], "points": [[p.x, p.y] for p in s.points]}  # drawn points are facts too
     if k == "scatter_with_line":
         x, y = (np.array(v, float) for v in zip(*s.points))
         sx = ((x - x.mean()) ** 2).sum()

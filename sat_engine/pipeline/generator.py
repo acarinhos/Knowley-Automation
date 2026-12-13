@@ -117,13 +117,41 @@ def _widen(spec: dict, key: str, vals) -> None:
     spec[key] = [lo if min(vals) >= lo else math.floor(min(vals)) - 1, hi if max(vals) <= hi else math.ceil(max(vals)) + 1]
 
 
+def _fix_curve(c: dict) -> None:
+    """Rename legacy/alias keys when the strict key is absent; the numbers (hence the drawn curve) are unchanged."""
+    t = c.get("type")
+    if t == "exponential":
+        for old in ("b", "growth_factor"):
+            if "base" not in c and old in c:
+                c["base"] = c.pop(old)
+    elif t == "linear":
+        for old, new in (("slope", "m"), ("intercept", "b"), ("y_intercept", "b")):
+            if new not in c and old in c:
+                c[new] = c.pop(old)
+    elif t == "quadratic_standard" and "b" not in c and {"h", "k"} <= c.keys() and "c" not in c:
+        c["type"] = "quadratic_vertex"  # vertex-form numbers under the wrong type tag
+    elif t == "quadratic_vertex" and {"b", "c"} <= c.keys() and not {"h", "k"} & c.keys():
+        c["type"] = "quadratic_standard"
+
+
 def normalize_spec(spec: dict) -> dict:
     """Repair harmless LLM slips: curve-type aliases, ranges that miss marked points / intersections / intercepts."""
     spec = json.loads(json.dumps(spec))  # private copy
     k = spec.get("kind")
+    if k == "coordinate_lines":  # one line is a function graph; a bare dict is a one-item list
+        ln = spec["lines"] if "lines" in spec else spec.pop("line", None)
+        ln = [ln] if isinstance(ln, dict) else ln
+        if isinstance(ln, list) and len(ln) == 1 and isinstance(ln[0], dict):
+            spec = {**{x: v for x, v in spec.items() if x not in ("lines", "show_intersection")}, "kind": "function_graph",
+                    "curves": [{"type": "linear", **ln[0]}]}
+            k = "function_graph"
+        elif ln is not None:
+            spec["lines"] = ln
     for c in spec.get("curves") or []:
-        if isinstance(c, dict) and c.get("type") in CURVE_ALIASES:
-            c["type"] = CURVE_ALIASES[c["type"]]
+        if isinstance(c, dict):
+            if c.get("type") in CURVE_ALIASES:
+                c["type"] = CURVE_ALIASES[c["type"]]
+            _fix_curve(c)
     if k == "function_graph":
         pts = [p for p in spec.get("points") or [] if isinstance(p, dict)]
         xs, ys = [p.get("x") for p in pts], [p.get("y") for p in pts]
@@ -234,7 +262,8 @@ def build_prompt(slot) -> str:
                   "Check every distractor really is ungrammatical in context (e.g. do not offer two acceptable verb forms).")
     if slot.needs_visual:
         extra += ("\nFigure rules: scatter_with_line needs at least 3 (ideally 6-10) points; function curve types are exactly "
-                  "linear, quadratic_vertex, quadratic_standard, exponential, absolute; every marked point must lie inside x_range/y_range.")
+                  "linear {m,b}, quadratic_vertex {a,h,k}, quadratic_standard {a,b,c}, exponential {a,base,c} (y=a*base^x+c; the field is 'base', not 'b'), "
+                  "absolute {a,h,k}; coordinate_lines needs 2-3 lines (for one line use function_graph); every marked point must lie inside x_range/y_range.")
     if mcq:
         rules += ("\nOption balance: all four options must match in length, specificity, structure and grammatical form "
                   "(each within +-15% of the correct option's length); the correct option must NOT be the longest or most detailed.")
