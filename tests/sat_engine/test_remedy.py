@@ -108,6 +108,20 @@ def test_retry_feeds_error_back_then_none(monkeypatch):
     assert R.remediate(q, errors=errs) is None and len(f.calls) == 1  # exhausted providers: no instant retry storm
 
 
+def test_retry_feeds_schema_error_and_consistency_error_back(monkeypatch):
+    q = q_of(RWQ)
+    typo = good(q)
+    typo["remediation"] = {**typo["remediation"], "practice_typo": "x"}  # extra key = schema error
+    f = llm_returning(typo, good(q))
+    monkeypatch.setattr(llm, "generate_json", f)
+    assert R.remediate(q) is not None and len(f.calls) == 2 and "REJECTED" in f.calls[1][0] and "practice_typo" in f.calls[1][0]
+    generic = good(q)
+    generic["option_diagnostics"]["A" if q.correct_answer != "A" else "B"]["why_tempting"] = "x" * 50
+    f = llm_returning(generic, good(q))
+    monkeypatch.setattr(llm, "generate_json", f)
+    assert R.remediate(q) is not None and len(f.calls) == 2 and "consistency check" in f.calls[1][0]
+
+
 def _mut(q, fn):
     d = good(q)
     fn(d)

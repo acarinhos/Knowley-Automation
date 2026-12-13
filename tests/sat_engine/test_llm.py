@@ -99,3 +99,71 @@ def test_slow_and_failing_providers_sort_last():
     seen.clear()
     llm.generate_json("p", providers=["groq", "cohere"])
     assert seen == ["cohere"]
+
+
+def test_breaker_disables_dead_provider_after_first_402():
+    calls = {"groq": 0, "cohere": 0}
+
+    def dead(*a):
+        calls["groq"] += 1
+        raise Err(402)
+
+    def ok(*a):
+        calls["cohere"] += 1
+        return '{"a": 1}'
+    llm.PROVIDERS["groq"], llm.PROVIDERS["cohere"] = dead, ok
+    for _ in range(3):
+        assert llm.generate_json("p", providers=["groq", "cohere"]) == {"a": 1}
+    assert calls == {"groq": 1, "cohere": 3}
+    llm.reset_health()
+    llm.generate_json("p", providers=["groq", "cohere"])
+    assert calls["groq"] == 2
+
+
+def _raiser(exc):
+    def f(*a):
+        raise exc
+    return f
+
+
+def test_breaker_gemini_shape_and_llmerror_status():
+    class G(Exception):
+        status, code = "RESOURCE_EXHAUSTED", 402
+    llm.PROVIDERS["groq"] = _raiser(G())
+    llm.PROVIDERS["cohere"] = _raiser(llm.LLMError("gone", status=410))
+    with pytest.raises(llm.LLMError):
+        llm.generate_json("p", providers=["groq", "cohere"])
+    assert set(llm._dead) == {"groq", "cohere"}
+    with pytest.raises(llm.LLMError, match="disabled.*reset_health"):
+        llm.generate_json("p", providers=["groq", "cohere"])
+
+
+def test_breaker_403_needs_two_consecutive():
+    state = {"mode": "403"}
+
+    def f(*a):
+        if state["mode"] == "403":
+            raise Err(403)
+        return '{"a": 1}'
+    llm.PROVIDERS["groq"] = f
+    for _ in range(2):  # 403, success, 403, success: never two in a row
+        state["mode"] = "403"
+        with pytest.raises(llm.LLMError):
+            llm.generate_json("p", providers=["groq"])
+        assert "groq" not in llm._dead
+        state["mode"] = "ok"
+        assert llm.generate_json("p", providers=["groq"]) == {"a": 1}
+    state["mode"] = "403"
+    with pytest.raises(llm.LLMError):
+        llm.generate_json("p", providers=["groq"])
+    assert "groq" not in llm._dead
+    with pytest.raises(llm.LLMError):
+        llm.generate_json("p", providers=["groq"])
+    assert "groq" in llm._dead
+
+
+def test_breaker_not_tripped_by_429():
+    llm.PROVIDERS["groq"] = lambda *a: (_ for _ in ()).throw(Err(429))
+    llm.PROVIDERS["cohere"] = lambda *a: '{"a": 1}'
+    llm.generate_json("p", providers=["groq", "cohere"])
+    assert "groq" not in llm._dead
