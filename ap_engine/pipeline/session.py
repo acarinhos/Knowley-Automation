@@ -20,6 +20,12 @@ def run_session(course: str, n: int, seed: int = 0, providers=None, workers: int
     """Generate n questions for `course`. Returns {session_id, accepted: [APQuestion], rejected: [..], saved: store counts, file}.
     Nothing is written to Firestore unless save=True (and the AP_GENERATION_WRITES_ENABLED env flag is set)."""
     sid = session_id or f"ap-{course}-s{seed}"
+    if save and db is None:  # fail before any LLM work, with a clear reason
+        from ..config import WRITES_ENV, get_env, is_truthy
+        miss = [m for m, bad in ((f"env {WRITES_ENV}=1 (real writes are disabled)", not is_truthy(get_env(WRITES_ENV))),
+                                 ("env FIREBASE_CREDENTIALS_PATH (Firestore credentials)", not get_env("FIREBASE_CREDENTIALS_PATH"))) if bad]
+        if miss:
+            raise SystemExit("--save needs: " + "; ".join(miss) + ". Use --dry-run to generate without Firestore.")
     # existing questions (local sessions always; Firestore read-only when saving or dedupe_remote=True): dedupe + gap-first planning
     existing = dedupe.load_existing(course, db=db, remote=save if dedupe_remote is None else dedupe_remote, out_dir=out_dir, skip_session=sid, strict=save)
     slots = planner.plan_course(course, n, seed, dedupe.counts(existing) if existing else None)

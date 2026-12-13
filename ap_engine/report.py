@@ -30,11 +30,14 @@ def collect(courses=None, local_only: bool = False, db=None) -> tuple[dict, str]
     """(report, source). Tries Firestore (read-only, via the store) when credentials are configured; otherwise local session outputs."""
     remote = not local_only and (db is not None or bool(get_env("FIREBASE_CREDENTIALS_PATH")))
     slugs = courses or tx.COURSE_SLUGS
-    try:
-        ex = {s: dedupe.load_existing(s, db=db, remote=remote, strict=True) for s in slugs}
-        return build(slugs, ex), "firestore+local" if remote else "local"
-    except Exception:  # noqa: BLE001  (Firestore unavailable -> local only)
-        return build(slugs, {s: dedupe.load_existing(s) for s in slugs}), "local"
+    local = {s: dedupe.load_existing(s) for s in slugs}  # local errors are real errors: not swallowed
+    if remote:
+        try:
+            return build(slugs, {s: dedupe.load_existing(s, db=db, remote=True, strict=True) for s in slugs}), "firestore+local"
+        except Exception as e:  # noqa: BLE001  (only the Firestore read may fall back to local)
+            import logging
+            logging.getLogger("ap_engine.report").warning("Firestore unavailable (%s): local outputs only", type(e).__name__)
+    return build(slugs, local), "local"
 
 
 def format_text(rep: dict, source: str) -> str:

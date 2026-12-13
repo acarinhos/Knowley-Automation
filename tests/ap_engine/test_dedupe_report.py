@@ -97,3 +97,39 @@ def test_report_firestore_mock():
     db.data["x"] = q().model_dump()
     rep, src = report.collect(["ap_us_history"], db=db)
     assert src == "firestore+local" and rep["ap_us_history"]["total"] >= 1 and db.names == ["ap_questions"]
+
+
+def test_malformed_local_json_skipped_with_warning(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(dedupe, "OUTPUT_DIR", tmp_path)
+    (tmp_path / "a.json").write_text('{"questions": null}', encoding="utf-8")
+    (tmp_path / "b.json").write_text('{"questions": ["str", 3]}', encoding="utf-8")
+    (tmp_path / "c.json").write_text("[1]", encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        assert dedupe.load_existing("ap_us_history") == {}
+        rep, src = report.collect(["ap_us_history"], local_only=True)
+    assert rep["ap_us_history"]["total"] == 0 and "skipped 2" in caplog.text
+
+
+def test_schema_mismatch_docs_warned(caplog):
+    db = ReadDB()
+    db.data["x"] = {"course": "ap_us_history", "stem": "no schema"}
+    with caplog.at_level("WARNING"):
+        assert dedupe.load_existing("ap_us_history", db=db, remote=True, out_dir="nonexistent") == {}
+    assert "do not match the AP schema" in caplog.text
+
+
+def test_save_without_flag_or_credentials_exits_before_generation(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.delenv("AP_GENERATION_WRITES_ENABLED", raising=False)
+    monkeypatch.delenv("FIREBASE_CREDENTIALS_PATH", raising=False)
+    monkeypatch.setattr(llm, "generate_json", lambda *a, **k: (_ for _ in ()).throw(AssertionError("LLM called")))
+    with pytest.raises(SystemExit) as e:
+        run_session("ap_us_history", 2, providers=["gemini"], save=True, out_dir=tmp_path)
+    assert "AP_GENERATION_WRITES_ENABLED" in str(e.value) and "FIREBASE_CREDENTIALS_PATH" in str(e.value)
+
+
+def test_report_local_error_not_masked_as_missing_firestore(monkeypatch):
+    import pytest
+    monkeypatch.setattr(dedupe, "local_questions", lambda *a, **k: (_ for _ in ()).throw(ValueError("local bug")))
+    with pytest.raises(ValueError):
+        report.collect(["ap_us_history"], db=ReadDB())
