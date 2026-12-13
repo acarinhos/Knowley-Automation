@@ -119,3 +119,29 @@ def test_unit_gate_flag_and_values(monkeypatch):
     import pytest
     with pytest.raises(ValueError):
         CourseBlueprint.model_validate(d)
+
+
+def test_stem_question_gate():
+    good = ["Which of the following best explains the result?", "A researcher records scores (table above). What can be concluded?",
+            "Identify the term that describes this.", "Complete the sentence: the process of ____ occurs in the nucleus.",
+            "The data show a trend. Select the best interpretation.", "Evaluate the claim", "Participants rated pain after sleep loss. Most likely explanation:"]
+    bad = ["A researcher randomly assigned 40 participants to two groups and measured reaction time after sleep loss. Results are in the table.",
+           "Group A scored 12 and group B scored 9 on the test."]
+    assert all(verify.has_question(s) for s in good) and not any(verify.has_question(s) for s in bad)
+    ok, why = verify.verify(q(stem=bad[0], options={"A": "alpha", "B": "beta", "C": "gamma", "D": "delta"}), ["gemini"])
+    assert not ok and "question or directive" in why
+
+
+def test_key_longest_rate_and_warning(caplog):
+    from ap_engine.pipeline.session import key_longest_rate
+    qs = [q(options={"A": "very long correct text", "B": "b", "C": "c", "D": "d"}) for _ in range(6)] + [q() for _ in range(6)]
+    r = key_longest_rate(qs)
+    assert r["n"] == 12 and r["longest"] == 6 and r["rate"] == 0.5
+    assert key_longest_rate([]) is None
+
+
+def test_session_reports_key_longest(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "generate_json", lambda p, **k: OK if "Evaluate EACH option" in p else raw(1))
+    monkeypatch.setattr(llm, "last_used", lambda: {"provider": "groq", "model": "m"})
+    r = run_session("ap_us_history", 1, providers=["gemini"], workers=1, out_dir=tmp_path)
+    assert r["key_longest"]["n"] == 1

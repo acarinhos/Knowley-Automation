@@ -49,3 +49,5 @@ Prompts require original questions and forbid reproducing College Board material
 - Length gate also needs key >= `KEY_LEN_MIN_CHARS` chars and >= `KEY_LEN_MIN_GAP` above the mean, so short/numeric options ("12" vs "3") are never flagged.
 - Unit gate: blueprint flag `unit_gate: false` (English Literature/Language, whose units cannot be told apart by content) skips it; placeholder "teacher-titled" unit titles are shown as just "Unit N". A judge unit that is out of range or not a single number ("1-2") counts as no answer.
 - `weights_note` must contain "verified against CED" or "UNVERIFIED".
+- Stem gate: verify rejects (no LLM) a stem whose last sentence has no question mark, "____" or directive word (which/what/identify/select/most likely/...). The prompt requires the question sentence last.
+- Key-length visibility: `run_session` result and the session JSON carry `key_longest` {n, longest, rate}; a warning is logged when the rate exceeds `KEY_LONGEST_WARN` (40%) with at least `KEY_LONGEST_MIN_N` (10) questions. Nothing is rejected on it; random expectation is ~25%.

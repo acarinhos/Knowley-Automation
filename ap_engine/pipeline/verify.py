@@ -31,6 +31,17 @@ def key_dominates(options, key, ratio=KEY_LEN_RATIO) -> bool:
     return k >= KEY_LEN_MIN_CHARS and k > max(rest) and k > ratio * mean and k - mean >= KEY_LEN_MIN_GAP
 
 
+ASK = re.compile(r"\?|____|\b(?:which|what|how|why|who|when|where|identify|select|choose|determine|predict|explain|describe|complete|calculate|find|evaluate|"
+                 r"infer|conclude|most likely|best|according to|of the following)\b", re.I)
+
+
+def has_question(stem: str) -> bool:
+    """Cheap check that the stem ends with an actual question/directive (looks at the last sentence only)."""
+    s = (stem or "").strip()
+    last = re.split(r"(?<=[.!:])\s+|\n+", s)[-1] if s else ""
+    return s.endswith("?") or bool(ASK.search(last))
+
+
 def _body(q) -> str:
     s = f"Course: {q.course}\n" + (f"Stimulus ({q.stimulus_type}): {q.stimulus}\n" if q.stimulus else "") + f"Question: {q.stem}\n"
     return s + "".join(f"{k}. {v}\n" for k, v in q.options.items())
@@ -41,6 +52,8 @@ def verify(q, providers=None) -> tuple[bool, str]:
         type(q).model_validate(q.model_dump())
     except ValueError as e:
         return False, f"schema: {str(e)[:100]}"
+    if not has_question(q.stem):
+        return False, "stem has no question or directive: end the stem with an explicit question or instruction (for example 'Which of the following ...?')"
     if key_dominates(q.options, q.correct_answer):  # cheap check before any LLM call
         return False, f"key is the longest option and over {KEY_LEN_RATIO}x the mean of the others: make every distractor as long, specific and detailed as the key"
     bp = tx.course(q.course)

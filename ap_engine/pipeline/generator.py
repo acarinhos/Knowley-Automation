@@ -44,8 +44,9 @@ def build_prompt(slot: Slot, feedback: str = "") -> str:
         f"Difficulty: {slot.difficulty} ({DIFF_HELP[slot.difficulty]}). Cognitive level: {slot.cognitive_level} ({LEVEL_HELP[slot.cognitive_level]}).",
         f"Stimulus type: {slot.stimulus_type}. {STIMULUS_HELP[slot.stimulus_type]}", calc,
         f"The question MUST be strictly about unit {unit['number']} ({tx.unit_label(unit)}) and the skill above; never drift into the topic of another unit.",
+        "The stem MUST end with an explicit question or instruction (data/tables may sit in the stimulus or the stem, but the question sentence comes last). "
         "Exactly 4 options A-D, one correct. The correct option and the wrong options MUST have similar length (within about 20%) and the same level of detail; "
-        "never make the key the longest or most detailed. Never use 'All of the above', 'None of the above', 'Both A and B' or any option that refers to another option. "
+        "models tend to make the key the longest option: deliberately avoid that, write the key slightly shorter than or equal to the distractors and give every distractor the same detail level as the key; never make the key the longest or most detailed. Never use 'All of the above', 'None of the above', 'Both A and B' or any option that refers to another option. "
         "In the explanation refer to options only as 'Option X' (never 'A and B' lists or bare letters), because options are reordered afterwards. The explanation must say why the key is right and why each other option is wrong.",
         f"distractor_types: 1-3 of {', '.join(tx.DISTRACTOR_TYPES)}. tags: up to {tx.MAX_TAGS} short snake_case English keywords. English only.",
         'JSON: {"stimulus": "text or null", "stem": "...", "options": {"A": "...", "B": "...", "C": "...", "D": "..."}, "correct_answer": "A", '
