@@ -188,7 +188,7 @@ def _facts(s):
         sums = {}
         for j, col in enumerate(s.columns):
             vals = [r[j] for r in s.rows]
-            if all(isinstance(x, (int, float)) for x in vals):
+            if vals and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in vals):
                 sums[col] = sum(vals)
         return {"n_rows": len(s.rows), "column_sums": sums}
     if k == "number_line":
@@ -249,25 +249,24 @@ def facts(spec_dict: dict) -> dict:
     return _r(d)
 
 
-def _pairs(vals, cap=6):
-    """Exact pairwise |differences| and sums of drawn numbers (first `cap` only)."""
+def _consec(vals, cap=8):
+    """|differences| of CONSECUTIVE drawn numbers only (never all pairs: keeps the facts pool tight)."""
     v = list(vals)[:cap]
-    return {"diffs": sorted({abs(a - b) for i, a in enumerate(v) for b in v[i + 1:]}),
-            "sums": sorted({a + b for i, a in enumerate(v) for b in v[i + 1:]})}
+    return [abs(b - a) for a, b in zip(v, v[1:])]
 
 
 def _derived(s):
     """Extra exactly-derivable numbers (no rounding policy, no judgement calls); kept small."""
     k = s.kind
     if k == "function_graph":
-        pts = s.points[:6]
-        return {"point_x": _pairs(p.x for p in pts), "point_y": _pairs(p.y for p in pts)}
+        pts = (s.points or [])[:8]
+        return {"dx": _consec(p.x for p in pts), "dy": _consec(p.y for p in pts)} if len(pts) > 1 else {}
     if k == "scatter_with_line":
         x, y = [p[0] for p in s.points], [p[1] for p in s.points]
         return {"min_x": min(x), "max_x": max(x), "min_y": min(y), "max_y": max(y), "range_x": max(x) - min(x),
                 "range_y": max(y) - min(y), "sum_x": sum(x), "sum_y": sum(y)}
     if k == "bar_chart":
-        return {"n_categories": len(s.values), "max_minus_min": max(s.values) - min(s.values), "pairs": _pairs(s.values, 8)}
+        return {"n_categories": len(s.values), "max_minus_min": max(s.values) - min(s.values), "consecutive_diffs": _consec(s.values)}
     if k == "histogram":
         c, e = s.counts, s.bin_edges
         return {"n_bins": len(c), "max_count": max(c), "min_count": min(c), "range": e[-1] - e[0]}
@@ -277,12 +276,12 @@ def _derived(s):
         d = {}
         for j, col in enumerate(s.columns):
             vals = [r[j] for r in s.rows]
-            if all(isinstance(x, (int, float)) for x in vals):
+            if vals and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in vals):
                 d[col] = {"min": min(vals), "max": max(vals), "mean": sum(vals) / len(vals)}
         return {"n_cols": len(s.columns), "columns": d}
     if k == "number_line":
         v = [p.value for p in s.points][:6]
-        return {"distances": _pairs(v)["diffs"], "midpoints": sorted({(a + b) / 2 for i, a in enumerate(v) for b in v[i + 1:]})}
+        return {"distances": _consec(v), "midpoints": [(a + b) / 2 for a, b in zip(v, v[1:])]}
     if k == "coordinate_lines":
         return {"x_intercepts": [-ln.b / ln.m for ln in s.lines if ln.m]}
     if k == "circle_sector":

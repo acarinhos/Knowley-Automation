@@ -3,7 +3,7 @@ from sat_engine.pipeline.generator import check_facts
 
 FIGS = {
     "function_graph": ({"kind": "function_graph", "curves": [{"type": "linear", "m": 2, "b": -8}],
-                        "points": [{"x": 1, "y": 3}, {"x": 5, "y": 7}]}, {"x_int": 4, "dx": 4, "sum_y": 10}, 6.5),
+                        "points": [{"x": 1, "y": 3}, {"x": 5, "y": 7}]}, {"x_int": 4, "dx": 4, "dy": 4}, 6.5),
     "scatter": ({"kind": "scatter_with_line", "points": [[1, 2], [3, 5], [7, 4]]}, {"leftmost": 1, "sum_x": 11, "range_y": 3}, 9),
     "bar": ({"kind": "bar_chart", "categories": ["a", "b", "c"], "values": [10, 25, 40]}, {"diff": 30, "sum": 75, "n": 3}, 31),
     "hist": ({"kind": "histogram", "bin_edges": [0, 10, 20, 30], "counts": [4, 9, 2]}, {"bins": 3, "mx": 9, "span": 30}, 17),
@@ -26,3 +26,24 @@ def test_derived_passes_and_wrong_fails(name):
 def test_non_derivable_stays_unsupported():
     with pytest.raises(ValueError):
         check_facts({"estimate": 6.3}, FIGS["scatter"][0])
+
+
+def _false_pass(spec):
+    passed = 0
+    for n in range(1, 21):
+        try:
+            check_facts({"v": n}, spec)
+            passed += 1
+        except ValueError:
+            pass
+    return passed / 20
+
+
+def test_pool_stays_tight():
+    fg = {"kind": "function_graph", "curves": [{"type": "linear", "m": 2, "b": -3}],
+          "points": [{"x": 1, "y": 3}, {"x": 2, "y": 7}, {"x": 4, "y": 10}, {"x": 5, "y": 2}, {"x": 7, "y": 8}, {"x": 9, "y": 6}]}
+    bar = {"kind": "bar_chart", "categories": list("abcdef"), "values": [12, 7, 19, 4, 15, 9]}
+    for spec in (fg, bar):
+        frac = _false_pass(spec)
+        print(frac)
+        assert frac <= 0.6, frac  # old all-pairs sums/diffs let ~all of 1..20 through
