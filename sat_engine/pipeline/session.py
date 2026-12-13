@@ -210,7 +210,8 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
     accepted: dict[int, SATQuestion] = {int(i): SATQuestion.model_validate(d) for i, d in done.items()}
     for q in accepted.values():
         checker.add(q)
-    report = {"session_id": sid, "seed": seed, "sections": {}, "failures": [], "rejections": Counter(), "ok": True, "resumed": bool(done)}
+    report = {"session_id": sid, "seed": seed, "sections": {}, "failures": [], "rejections": Counter(), "ok": True, "resumed": bool(done),
+              "originality_references": len(checker.refs)}
     lock = threading.Lock()  # guards checker, accepted, report counters and the output file
     report["remediation"] = {"ok": 0, "failed": 0, "skipped": 0}  # + "dropped_inconsistent" when the guard drops something
 
@@ -306,6 +307,7 @@ def run_session(sections=("rw", "math"), seed=None, limit=None, providers=None, 
 
     slots_by_sec = {sec: [s for s in plan if s.section == sec][:limit] for sec in sections}
     progress = progress or Progress(Path(output_dir) / "progress.json", echo=False, heartbeat=0)
+    progress.originality_references = report["originality_references"]
     progress.targets = {sec: len(sl) for sec, sl in slots_by_sec.items()}
     progress.done = {sec: sum(1 for s in sl if s.index in accepted) for sec, sl in slots_by_sec.items()}
     progress.start_done = sum(progress.done.values())

@@ -44,6 +44,7 @@ def main(argv=None) -> int:
     ap.add_argument("--fields-doc", action="store_true", help="write sat_engine/docs/SAT_DATA_FIELDS.md/.csv from taxonomy.FIELD_DOCS and exit")
     ap.add_argument("--balance-with-existing", action=argparse.BooleanOptionalAction, default=True,
                     help="plan balance targets against the distribution already in Firestore (read-only) and in the session file (default on)")
+    ap.add_argument("--allow-no-references", action="store_true", help="UNSAFE: run/save even with 0 reference pages (originality check vs reference tests disabled)")
     ap.add_argument("--json", action="store_true", help="with --report: print JSON")
     ap.add_argument("--providers", help="comma list, order = preference (gemini,groq,cohere,nvidia,claude); default: all configured")
     ap.add_argument("--models", help="model overrides for this run only, e.g. gemini=gemini-2.5-pro,groq=openai/gpt-oss-20b")
@@ -73,6 +74,18 @@ def main(argv=None) -> int:
 def _dispatch(a, ap, providers) -> int:
     sid = a.session or (f"seed{a.seed}-{'-'.join(('rw', 'math') if a.section == 'both' else (a.section,))}" if a.seed is not None else None)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    gen = not (a.report or a.audit or a.clean or a.save_plan or a.balance or a.list_open or a.import_path or a.fields_doc or a.options_doc
+               or a.migrate_taxonomy_v2 or a.backfill_remediation or a.merge_plans or a.backfill_taxonomy or a.backfill_tur)
+    nref = 0
+    if gen or (a.save and not a.migrate_taxonomy_v2):  # (v2 migration only rewrites score/order fields, no content) generation needs the plagiarism reference set; store writes refuse without it (never silent)
+        from .pipeline.originality import NoReferencesError, require_references
+        try:
+            nref = require_references(a.allow_no_references)
+        except NoReferencesError as e:
+            print(f"ABORT: {e}", flush=True)
+            return 1
+        if not nref:
+            print("WARNING: --allow-no-references: ORIGINALITY CHECK AGAINST REFERENCE TESTS IS DISABLED (originality_references: 0)", flush=True)
     if a.report:  # read-only: never reaches run_session/save
         from .report import build_report, fetch_docs, format_text
         try:
@@ -223,6 +236,7 @@ def _dispatch(a, ap, providers) -> int:
                       f"{' visual' if x['needs_visual'] else ''}{' grid' if x['answer_type'] == 'grid_in' else ''}")
         return 0  # full log (incl. SDK/HTTP retries) goes to a file, console shows progress only
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=[logging.FileHandler(OUTPUT_DIR / "session.log", encoding="utf-8")])
+    print(f"originality_references: {nref}", flush=True)
     prog = Progress(OUTPUT_DIR / "progress.json", echo=True, heartbeat=30)
     existing = existing_counts() if a.balance_with_existing else None
     r = run_session(("rw", "math") if a.section == "both" else (a.section,), a.seed, a.limit, dry_run=not a.save, providers=providers,
@@ -239,6 +253,8 @@ def _dispatch(a, ap, providers) -> int:
         print(format_balance(r["balance"], r["balance_flags"], r.get("balance_session")))
     if a.save and (a.limit or r.get("resumed")):  # limitation: save_questions skips existing docs and cannot read their numbers
         print("WARNING: order_in_module numbering is final only after the whole session is saved in one run (this run was resumed or used --limit)")
+    n = r.get("originality_references", nref)
+    print(f"originality_references: {n}" + ("  WARNING: NO REFERENCE CHECK WAS DONE" if not n else ""))
     print(f"session={r['session_id']} store={r['store']}")
     return 0 if r["ok"] else 1
 
