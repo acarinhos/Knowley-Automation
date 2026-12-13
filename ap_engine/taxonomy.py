@@ -136,3 +136,8 @@ def fields_doc_files(out_dir) -> list[Path]:
         w.writerow(_HEAD)
         w.writerows(rows)
     return [p_md, p_csv]
+
+
+def unit_label(u: dict) -> str:
+    """Unit title for prompts; placeholder titles ("teacher-titled") collapse to just "Unit N"."""
+    return f"Unit {u['number']}" if "teacher-titled" in u["title"] else u["title"]

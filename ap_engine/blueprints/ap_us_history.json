@@ -1,8 +1,8 @@
 {
  "slug": "ap_us_history",
  "name": "AP United States History",
- "ced": "AP United States History CED (MCQ in sets of 3-4 questions on a stimulus)",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2026 | AP United States History CED, effective Fall 2026 (9 units/periods); MCQ 55 questions/55 min; no calculator",
+ "weights_note": "verified against CED Fall 2026, source: https://apcentral.collegeboard.org/courses/ap-united-states-history/course; ranges 4-6/6-8/10-17 x6/4-6 -> midpoints (sum 98) normalized to 100; skill 6 Argumentation is FRQ-only so omitted (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
    "id": "unit_1_period_1_1491_1607",
@@ -99,7 +99,7 @@
    "id": "unit_8_period_8_1945_1980",
    "number": 8,
    "title": "Period 8: 1945-1980",
-   "weight": 14,
+   "weight": 13,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",
@@ -112,7 +112,7 @@
    "id": "unit_9_period_9_1980_present",
    "number": 9,
    "title": "Period 9: 1980-Present",
-   "weight": 4,
+   "weight": 5,
    "skills": [
     "developments_and_processes",
     "sourcing_and_situation",

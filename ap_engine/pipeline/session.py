@@ -8,11 +8,20 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import store
-from ..config import OUTPUT_DIR
-from . import dedupe, generator, originality, planner, similarity, verify
+from ..config import KEY_LONGEST_MIN_N, KEY_LONGEST_WARN, OUTPUT_DIR
+from . import dedupe, generator, originality, planner, shuffle, similarity, verify
 
 log = logging.getLogger("ap_engine.pipeline")
 MAX_TRIES = 3
+
+
+def key_longest_rate(qs) -> dict | None:
+    """Share of questions whose key is the strictly longest option (random expectation ~25%); visibility only."""
+    n = sum(1 for q in qs if q.options)
+    if not n:
+        return None
+    k = sum(1 for q in qs if len(q.options[q.correct_answer].strip()) > max(len(v.strip()) for a, v in q.options.items() if a != q.correct_answer))
+    return {"n": n, "longest": k, "rate": round(k / n, 3)}
 
 
 def run_session(course: str, n: int, seed: int = 0, providers=None, workers: int = 4, save: bool = False, out_dir=None,
@@ -65,10 +74,14 @@ def run_session(course: str, n: int, seed: int = 0, providers=None, workers: int
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         list(ex.map(work, slots))
     qs = [accepted[k] for k in sorted(accepted)]
+    shuffle.shuffle_questions(qs, seed)  # after verify (which uses the model's letter); balances key letters across the set
+    longest = key_longest_rate(qs)
+    if longest is not None and longest["rate"] > KEY_LONGEST_WARN and longest["n"] >= KEY_LONGEST_MIN_N:
+        log.warning("key is the longest option in %.0f%% of %d accepted questions (random ~25%%)", 100 * longest["rate"], longest["n"])
     out = Path(out_dir or OUTPUT_DIR)
     out.mkdir(parents=True, exist_ok=True)
     f = out / f"{sid}.json"
-    f.write_text(json.dumps({"session_id": sid, "course": course, "questions": [q.model_dump() for q in qs], "rejected": rejected}, ensure_ascii=False, indent=1),
+    f.write_text(json.dumps({"session_id": sid, "course": course, "questions": [q.model_dump() for q in qs], "rejected": rejected, "key_longest": longest}, ensure_ascii=False, indent=1),
                  encoding="utf-8")
     saved = store.save_questions(qs, dry_run=not save, session_id=sid, db=db)
-    return {"session_id": sid, "accepted": qs, "rejected": rejected, "saved": saved, "file": str(f)}
+    return {"session_id": sid, "accepted": qs, "rejected": rejected, "saved": saved, "file": str(f), "key_longest": longest}

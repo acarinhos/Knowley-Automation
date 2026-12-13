@@ -1,105 +1,61 @@
 {
  "slug": "ap_psychology",
  "name": "AP Psychology",
- "ced": "AP Psychology CED",
- "weights_note": "approximate, verify against CED",
+ "ced": "Fall 2025 | AP Psychology CED, effective Fall 2025: 5 units (replaces the older 9-unit structure); MCQ 75 questions/90 min; no calculator listed",
+ "weights_note": "verified against CED Fall 2025, source: https://apcentral.collegeboard.org/courses/ap-psychology/course; each unit 15-25% -> 20 each; Science Practice 4 Argumentation is FRQ-only so omitted; MCQ practice weights 65/25/10 (approximate; verify ranges against the CED). Stimulus mix: UNVERIFIED (CED publishes no MCQ stimulus distribution; kept as engine design choice).",
  "units": [
   {
-   "id": "unit_1_scientific_foundations_of_psychology",
+   "id": "unit_1_biological_bases_of_behavior",
    "number": 1,
-   "title": "Scientific Foundations of Psychology",
-   "weight": 13,
-   "skills": [
-    "concept_application",
-    "research_design",
-    "data_interpretation"
-   ]
-  },
-  {
-   "id": "unit_2_biological_bases_of_behavior",
-   "number": 2,
    "title": "Biological Bases of Behavior",
-   "weight": 10,
+   "weight": 20,
    "skills": [
     "concept_application",
-    "research_design",
+    "research_methods_and_design",
     "data_interpretation"
    ]
   },
   {
-   "id": "unit_3_sensation_and_perception",
+   "id": "unit_2_cognition",
+   "number": 2,
+   "title": "Cognition",
+   "weight": 20,
+   "skills": [
+    "concept_application",
+    "research_methods_and_design",
+    "data_interpretation"
+   ]
+  },
+  {
+   "id": "unit_3_development_and_learning",
    "number": 3,
-   "title": "Sensation and Perception",
-   "weight": 7,
+   "title": "Development and Learning",
+   "weight": 20,
    "skills": [
     "concept_application",
-    "research_design",
+    "research_methods_and_design",
     "data_interpretation"
    ]
   },
   {
-   "id": "unit_4_learning",
+   "id": "unit_4_social_psychology_and_personality",
    "number": 4,
-   "title": "Learning",
-   "weight": 8,
+   "title": "Social Psychology and Personality",
+   "weight": 20,
    "skills": [
     "concept_application",
-    "research_design",
+    "research_methods_and_design",
     "data_interpretation"
    ]
   },
   {
-   "id": "unit_5_cognitive_psychology",
+   "id": "unit_5_mental_and_physical_health",
    "number": 5,
-   "title": "Cognitive Psychology",
-   "weight": 16,
+   "title": "Mental and Physical Health",
+   "weight": 20,
    "skills": [
     "concept_application",
-    "research_design",
-    "data_interpretation"
-   ]
-  },
-  {
-   "id": "unit_6_developmental_psychology",
-   "number": 6,
-   "title": "Developmental Psychology",
-   "weight": 8,
-   "skills": [
-    "concept_application",
-    "research_design",
-    "data_interpretation"
-   ]
-  },
-  {
-   "id": "unit_7_motivation_emotion_and_personality",
-   "number": 7,
-   "title": "Motivation, Emotion, and Personality",
-   "weight": 14,
-   "skills": [
-    "concept_application",
-    "research_design",
-    "data_interpretation"
-   ]
-  },
-  {
-   "id": "unit_8_clinical_psychology",
-   "number": 8,
-   "title": "Clinical Psychology",
-   "weight": 15,
-   "skills": [
-    "concept_application",
-    "research_design",
-    "data_interpretation"
-   ]
-  },
-  {
-   "id": "unit_9_social_psychology",
-   "number": 9,
-   "title": "Social Psychology",
-   "weight": 9,
-   "skills": [
-    "concept_application",
-    "research_design",
+    "research_methods_and_design",
     "data_interpretation"
    ]
   }
@@ -110,8 +66,8 @@
    "name": "Concept Application"
   },
   {
-   "id": "research_design",
-   "name": "Research Design"
+   "id": "research_methods_and_design",
+   "name": "Research Methods and Design"
   },
   {
    "id": "data_interpretation",

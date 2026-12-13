@@ -20,7 +20,7 @@ def test_plan(slug):
 
 def test_plan_follows_weights():
     c = collections.Counter(x.unit for x in planner.plan_course("ap_calculus_ab", 100))
-    assert c["unit_6_integration_and_accumulation_of_change"] == 18 and c["unit_7_differential_equations"] == 9
+    assert all(c[u["id"]] == u["weight"] for u in tx.course("ap_calculus_ab")["units"])  # 100 slots == blueprint weights
 
 
 def test_prompt_demands_originality():
@@ -39,7 +39,7 @@ BANK = [  # fully distinct scenarios so the similarity gate lets them all throug
 
 def raw(n):
     t, stem, o = BANK[n % len(BANK)]
-    return {"stimulus": t, "stem": stem, "options": dict(zip("ABCD", o)), "correct_answer": "A", "explanation": "A is right.", "distractor_types": ["partial_truth"],
+    return {"stimulus": t, "stem": stem, "options": dict(zip("ABCD", o)), "correct_answer": "A", "explanation": "Option A is right.", "distractor_types": ["partial_truth"],
             "tags": ["Trade Routes"]}
 
 

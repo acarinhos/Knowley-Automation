@@ -50,7 +50,7 @@ def main(argv=None) -> int:
     prov = a.providers.split(",") if a.providers else None
     for c in (tx.COURSE_SLUGS if a.course == "all" else [a.course]):
         r = run_session(c, a.count, a.seed, prov, a.workers, a.save)
-        print(json.dumps({"course": c, "accepted": len(r["accepted"]), "rejected": len(r["rejected"]), "saved": r["saved"], "file": r["file"]}, indent=1))
+        print(json.dumps({"course": c, "accepted": len(r["accepted"]), "rejected": len(r["rejected"]), "saved": r["saved"], "file": r["file"], "key_longest": r["key_longest"]}, indent=1))
     return 0
 
 
