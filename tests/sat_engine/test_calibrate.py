@@ -106,3 +106,34 @@ def test_apply_refuses_foreign_keys_bad_kind_and_inconsistent_band(tmp_path):
     assert cal.apply_calibration_plan(p, db=db)["invalid"] == 1
     p.write_text(json.dumps({**base, "updates": {"a": {"difficulty_score": 5, "difficulty": "medium", "calibration": cm}}}), encoding="utf-8")  # step 3
     assert cal.apply_calibration_plan(p, db=db)["invalid"] == 1
+
+
+def test_pool_is_per_section_math_and_rw_do_not_swap_scores():
+    docs = {"m_easy": {"difficulty_score": 2, "answer_type": "mcq", "section": "math"}, "m_hard": {"difficulty_score": 6, "answer_type": "mcq", "section": "math"},
+            "r_easy": {"difficulty_score": 3, "answer_type": "mcq", "section": "rw"}, "r_hard": {"difficulty_score": 5, "answer_type": "mcq", "section": "rw"}}
+    # math: m_easy is actually harder; rw: ranks agree. Without section pools m_easy could inherit an rw score.
+    att = {"m_easy": dict(n=3000, correct=900, median_time_s=1), "m_hard": dict(n=3000, correct=2700, median_time_s=1),
+           "r_easy": dict(n=3000, correct=2700, median_time_s=1), "r_hard": dict(n=3000, correct=900, median_time_s=1)}
+    p = cal.plan_calibration(att, docs)
+    assert set(p["summary"]["by_type"]) == {"math/mcq", "rw/mcq"}
+    u = {q: v["difficulty_score"] for q, v in p["updates"].items()}
+    assert (u["m_easy"], u["m_hard"]) == (4, 4)  # math priors 2/6 swap, clamped to +-2; rw scores (3/5) never leak in
+    assert u["r_easy"] == 3 and u["r_hard"] == 5
+
+
+def test_load_attempts_skips_malformed_rows_and_orders_by_timestamp(tmp_path):
+    rows = [{"question_id": "q", "user_id": "u1", "correct": False, "time_s": 5, "ts": "2026-02-01"},   # later retry, listed first
+            {"question_id": "q", "user_id": "u1", "correct": True, "time_s": 9, "ts": "2026-01-01"},   # true first attempt
+            {"question_id": "q", "n": 5, "n_correct": 6}, {"question_id": "q", "n": -1, "n_correct": 0},
+            {"question_id": "q", "n": 5, "correct_rate": float("nan")}, {"n": 5, "n_correct": 1},
+            {"question_id": "q", "correct": True}, {"question_id": "q", "user_id": None, "correct": True}, "junk"]
+    f = tmp_path / "a.json"
+    f.write_text(json.dumps(rows), encoding="utf-8")
+    a = cal.load_attempts(f)["q"]
+    assert (a["n"], a["correct"]) == (1, 1) and cal.load_attempts.skipped == 7
+
+
+def test_cli_rejects_recalibrate_with_migrate_v2(capsys):
+    from sat_engine.__main__ import main
+    assert main(["--recalibrate-difficulty", "--migrate-taxonomy-v2"]) == 1
+    assert "cannot be combined" in capsys.readouterr().out
