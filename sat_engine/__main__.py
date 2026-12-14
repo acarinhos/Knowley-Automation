@@ -115,6 +115,9 @@ def _dispatch(a, ap, providers) -> int:
         from .optionsdoc import options_doc_files
         print("\n".join(map(str, options_doc_files(Path(__file__).parent / "docs"))))
         return 0
+    if a.recalibrate_difficulty and a.migrate_taxonomy_v2:
+        print("--recalibrate-difficulty and --migrate-taxonomy-v2 cannot be combined; run them separately")
+        return 1
     if a.recalibrate_difficulty:  # updates only difficulty_score/difficulty/calibration; never reaches run_session
         from .calibrate import apply_calibration_plan, recalibrate_difficulty
         try:
